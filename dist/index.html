@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f5ed">
+  <meta name="description" content="A living fieldbook of pixel-art vines. Observe three specimens, replay their growth, and export a transparent frame.">
+  <title>Vine studies · Underleaf</title>
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/instrument.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+    <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M3 21 18 6M7 17C3 8 10 4 21 3c0 10-4 18-14 14Z"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+    <symbol id="i-collapse" viewBox="0 0 24 24"><path d="M9 4v5H4m11-5v5h5m0 6h-5v5M4 15h5v5"/></symbol>
+    <symbol id="i-frame" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="1"/><path d="M7 8h3m-3 0v3m10 5h-3m3 0v-3"/></symbol>
+    <symbol id="i-type" viewBox="0 0 24 24"><path d="m3 18 5-13 5 13m-8-5h6m4-2c5-3 6 0 5 6m0-4c-6-2-7 5-3 4l3-1"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-slant" viewBox="0 0 24 24"><path d="m6 18 12-12M7 6h11v11"/></symbol>
+    <symbol id="i-notes" viewBox="0 0 24 24"><path d="M5 3h13a1 1 0 0 1 1 1v16H6a2 2 0 0 1-2-2V5a2 2 0 0 1 1-2Zm-1 14h15M8 7h7m-7 3h5"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8Z" stroke="none" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7.5 5v14m9-14v14" stroke-width="4"/></symbol>
+    <symbol id="i-scope" viewBox="0 0 24 24"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6"/><path d="M8 12h8m-4-4v8"/></symbol>
+  </defs></svg>
+  <header class="masthead">
+    <div class="header-inner"><a href="./" class="brand" aria-label="Underleaf home"><img src="mark.svg" alt="" width="32" height="32">Underleaf</a>
+    <nav aria-label="Primary"><a class="current" href="#studies">Fieldbook</a><button id="methodButton">Method <svg><use href="#i-slant"/></svg></button></nav></div>
+  </header>
+  <main class="content" id="studies">
+    <div class="intro">
+      <div><h1>Vine <em>studies</em></h1><p>A living fieldbook of pixel-grown climbing plants.</p></div>
+      <button class="export" id="export"><svg><use href="#i-save"/></svg><span>Export PNG</span></button>
+    </div>
+    <div class="workbench">
+      <section class="viewer" aria-label="Specimen viewer">
+        <div class="plate" id="plate" data-tone="forest">
+          <div class="plate-tools"><span class="plate-code"><svg><use href="#i-scope"/></svg>Observation plate</span><button class="expand" id="expand" aria-label="Expand observation plate" title="Expand plate"><svg><use href="#i-expand"/></svg></button></div>
+          <vine-frame class="art-area" id="vine" species="ivy" placement="frame" growth="1">
+            <div class="plate-caption"><span class="fig" id="figure">Fig. 01</span><h2 id="plateTitle">Common ivy</h2><i id="plateLatin">Hedera helix</i></div>
+          </vine-frame>
+          <span class="register tl"></span><span class="register br"></span>
+        </div>
+        <div class="growth-controls">
+          <div class="transport"><button class="play" id="play" aria-label="Replay growth" title="Replay growth"><svg><use href="#i-play"/></svg></button><label for="age">Growth stage</label><output id="ageOut" for="age">100%</output></div>
+          <div class="timeline"><input id="age" type="range" aria-label="Growth stage" min="0" max="100" value="100" step="1"><div class="range-labels"><span>Sprout</span><span>Climbing</span><span>Mature</span></div></div>
+        </div>
+      </section>
+      <aside class="settings" aria-label="Specimen controls">
+        <h2 class="section-title">Specimen index</h2>
+        <div class="species-list" aria-label="Choose a specimen" id="speciesList"></div>
+        <div class="setting-group"><h3>Placement</h3><div class="placement" id="placements" aria-label="Vine placement">
+          <button data-layout="frame" aria-pressed="true"><svg><use href="#i-frame"/></svg>Frame</button>
+          <button data-layout="text" aria-pressed="false"><svg><use href="#i-type"/></svg>Text</button>
+        </div></div>
+        <div class="backdrop-row"><h3>Backdrop</h3><div id="tones" aria-label="Plate backdrop"><button title="Forest backdrop" aria-label="Forest backdrop" aria-pressed="true" data-tone="forest"><span></span></button><button title="Parchment backdrop" aria-label="Parchment backdrop" aria-pressed="false" data-tone="paper"><span></span></button></div></div>
+      </aside>
+    </div>
+    <section class="notes" id="notes" aria-label="Field notes"><div class="note-head"><svg><use href="#i-notes"/></svg><h2>Field notes</h2></div><p id="note"></p><div class="palette"><span>Leaf palette</span><div id="chips"></div></div></section>
+  </main>
+  <dialog id="method"><div class="dialog-head"><img src="mark.svg" width="29" height="29" alt=""><button id="closeMethod" aria-label="Close method"><svg><use href="#i-close"/></svg></button></div><h2>Growth <em>method</em></h2><div id="methodCopy"></div><a class="dialog-action" href="underleaf-renderer.zip" download>Download the renderer <svg><use href="#i-save"/></svg></a></dialog>
+  <p id="status" class="sr-only" role="status"></p>
+  <script type="module" src="app.js"></script>
+</body></html>
