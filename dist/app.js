@@ -139,7 +139,7 @@ $('expand').addEventListener('click',toggleExpand);
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && expanded) toggleExpand();
 });
-$('methodCopy').innerHTML = '<p>Each shoot follows a virtual support in steps smaller than one pixel. Side shoots bend under gravity. Leaves unfold at their own nodes, and flowers open later in the same growth sequence.</p><p>For each leaf and flower, the model samples light from 768 sky directions through the surrounding canopy. The browser turns the resulting surfaces into chunky pixels while keeping each attachment point free to sit between grid lines.</p><p>These three studies take their shapes and colors from ivy, sweet pea, and cathedral bells. Export PNG saves the visible growth stage with a transparent background.</p>';
+$('methodCopy').innerHTML = '<p>Each shoot follows a virtual support in steps smaller than one pixel. Side shoots bend under gravity. Each leaf reserves space for its full outline before it unfolds. Crowded leaves turn on their stalks, grow smaller, or give way. The spacing is checked again when the frame changes size.</p><p>For each leaf and flower, the model samples light from 768 sky directions through the surrounding canopy. The browser turns the resulting surfaces into chunky pixels while keeping each attachment point free to sit between grid lines.</p><p>These three studies take their shapes and colors from ivy, sweet pea, and cathedral bells. Export PNG saves the visible growth stage with a transparent background.</p>';
 $('methodButton').addEventListener('click', () => { stop(); $('method').showModal(); });
 $('closeMethod').addEventListener('click', () => $('method').close());
 $('method').addEventListener('click', event => {

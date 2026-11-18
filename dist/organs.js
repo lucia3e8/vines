@@ -180,6 +180,46 @@ function allocate(w, h) {
   return box;
 }
 
+// Sample the same continuous outlines used to paint the sprites. The midrib
+// and the curled side of an opening blade are included in its reserved space.
+const contours = {
+  ivy: [outlines.ivy], pea: [outlines.pea], bell: [outlines.bell],
+  bud: [outlines.bud], peaFlower: [outlines.bud,outlines.sepal,outlines.banner,outlines.wing,outlines.keel],
+  bellFlower: [outlines.bud,outlines.sepal,outlines.cup],
+  ivyFlower: [[[-.06,-.04],[.55,-.66],[1.09,-.35],[1.09,.35],[.55,.66],[-.06,.04]]]
+};
+const sampled = new Map();
+function contourSamples(key) {
+  if (sampled.has(key)) return sampled.get(key);
+  const points = [];
+  for (const path of contours[key]) {
+    for (let i = 0; i < path.length; i++) {
+      const [u,v] = path[i], [toU,toV] = path[(i+1) % path.length];
+      const count = Math.max(1, Math.ceil(Math.abs(toU-u) / .17));
+      for (let j = 0; j < count; j++) points.push([mix(u,toU,j/count),mix(v,toV,j/count)]);
+    }
+  }
+  sampled.set(key, points);
+  return points;
+}
+export function organEnvelope(organ) {
+  const key = organ.kind === 'flower' ? organ.species + 'Flower' : organ.kind === 'bud' ? 'bud' : organ.species;
+  const length = Math.max(2,Math.round(organ.length)), width = Math.max(2,Math.round(organ.width));
+  const variant = Math.abs(Math.round(organ.seed)) % 991;
+  const bend = (rand(variant + 632) - .5) * .34, skew = (rand(variant + 73) - .5) * .30;
+  const phase = rand(variant + 59) * tau;
+  const points = [[0,0],[1.09 * length,0],[-.18 * length,0]];
+  for (const [u,v] of contourSamples(key)) {
+    const curve = bend * Math.sin(Math.PI * clamp(u)) + skew * u * u;
+    const y = v * (1 + (v > 0 ? .11 : -.11) * Math.sin(phase + u * .8)) + curve;
+    points.push([u * length, y * width]);
+  }
+  // Covers the sampled pixel square, subpixel edge sampling, and curvature
+  // between contour samples. The gap itself is added separately by the solver.
+  const pixelMargin = 1.18 * clamp((length + width) * .046, 1.55, 2.75) + .038 * width;
+  return {points, pixelMargin};
+}
+
 const unfoldWidths = [.37,.59,.82,1];
 const coverSamples = [[-.27,-.21],[.23,-.29],[-.21,.28],[.29,.18]];
 function bake(key, species, kind, length, width, orientation, light, variant, step) {

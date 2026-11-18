@@ -1,4 +1,5 @@
 import specimens from './specimens.js';
+import { spaceOrgans } from './spacing.js';
 import { drawOrgan } from './organs.js';
 
 const shades = {
@@ -84,13 +85,13 @@ function mobileTextModel(sim, cache, aspect) {
   }
   const model={
     ...sim,
-    paths:sim.paths.map(([w,b,f,d,t,points])=>{
+    paths:sim.paths.map(([w,b,f,d,t,points,terminal])=>{
       const warped=[];
       for(let i=0;i<points.length;i+=2) {
         const [x,y]=project(points[i]/8,points[i+1]/8);
         warped.push(x*8,y*8);
       }
-      return [w,b,f,d,t,warped];
+      return [w,b,f,d,t,warped,terminal];
     }),
     organs:sim.organs.map(o=>{
       const [x,y]=project(o.x,o.y);
@@ -134,16 +135,26 @@ export function drawVine(canvas, options={}) {
   ctx.setTransform(scale*cw/w,0,0,scale*ch/h,ox*cw/w,oy*ch/h);
   ctx.imageSmoothingEnabled=false;
   const pixel=sprig?1.52:1.68;
-  rasterStems(ctx,cache,sim,growth,sx,sy,pixel,species);
+
   const seed=Number.isFinite(options.seed)?Math.trunc(options.seed):0;
-  for(const node of sim.organs) {
+  if (cache.composition?.sim !== sim || cache.composition.width !== w || cache.composition.height !== h || cache.composition.seed !== seed) {
+    const nodes = sim.organs.map(node => ({...node, x:node.x*sx, y:node.y*sy, seed:(node.seed^seed)>>>0, originalSeed:node.seed}));
+    const organs = spaceOrgans(nodes, {
+      width:sim.width*sx, height:sim.height*sy,
+      gap:Math.max(sprig ? 2.1 : 3.4, 1.5/scale)
+    });
+    const living = new Set(organs.map(o => o.originalSeed));
+    const paths = sim.paths.filter(path => path[6] === undefined || living.has(path[6]));
+    cache.composition = {sim, width:w, height:h, seed, organs, model:{...sim,paths}};
+  }
+  rasterStems(ctx,cache,cache.composition.model,growth,sx,sy,pixel,species);
+  for(const node of cache.composition.organs) {
     const age=growth-node.birth;
     if(age<=0) continue;
     const duration=node.kind==='flower'?.138:node.kind==='bud'?.082:.107;
     let unfurl=clamp(age/duration,0,1);
     unfurl=unfurl*unfurl*(3-2*unfurl);
     if(unfurl<.018) continue;
-    const organ={...node,x:node.x*sx,y:node.y*sy,seed:(node.seed^seed)>>>0};
-    drawOrgan(ctx,organ,unfurl,appearance);
+    drawOrgan(ctx,node,unfurl,appearance);
   }
 }

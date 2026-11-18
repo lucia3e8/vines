@@ -1,4 +1,5 @@
 // Generate the finite trellis and cutting specimens. Run with node simulation/grow.mjs.
+import {spaceOrgans} from '../dist/spacing.js';
 import {writeFileSync} from 'node:fs';
 import {Worker, isMainThread, parentPort, workerData} from 'node:worker_threads';
 const TAU = Math.PI * 2;
@@ -82,7 +83,8 @@ const supports={
 function grow(species,layout,seed) {
  const rand=randomSequence(seed), between=(a,b)=>lerp(a,b,rand()), sign=()=>rand()<.5?-1:1;
  const width=layout==='sprig'?180:900, height=layout==='sprig'?145:440, sprig=layout==='sprig';
- const stems=[], organs=[];
+ const stems=[];
+ let organs=[];
  const phases=Array.from({length:6},()=>rand()*TAU);
  const wind=(x,y)=>Math.sin(x*.021+y*.019+phases[0])+Math.sin(x*.044-y*.016+phases[1])*.55;
  const addStem=(line,w,start,end,depth,type=0)=>{
@@ -147,13 +149,14 @@ function grow(species,layout,seed) {
  function placeCluster(x,y,theta,side,size,when,depth,flowers) {
     if(species==='ivy') {leaflet(x,y,theta,size,when,depth); return;}
     if(species==='pea') {
-      const rach=bend(x,y,theta,size*between(.94,1.46),between(-.36,.36),-.08);
+      const rach=bend(x,y,theta,size*between(1.42,1.88),between(-.36,.36),-.08);
       addStem(rach,1.05,when,when+.043,depth,1);
-      for(const u of [.35,.72]) {
+      for(const u of [.27,.76]) {
         const [rx,ry,rt]=sample(rach,u);
         for(const s of [-1,1]){
           const leafAngle=rt+s*between(.61,1.27);
-          note(0,rx,ry,leafAngle,size*(1.05-.57*u)*between(.77,1.05),between(.46,.67),when+.031*u,depth+between(-1,1));
+          const [lx,ly] = stalk(rx,ry,leafAngle,size*.29,0,when+.031*u,depth);
+          note(0,lx,ly,leafAngle,size*(1.05-.57*u)*between(.77,1.05),between(.46,.67),when+.031*u+.02,depth+between(-1,1));
         }
       }
       const [rx,ry,rt]=sample(rach,1);
@@ -178,7 +181,7 @@ function grow(species,layout,seed) {
       for(let k=0;k<count;k++){
         const u=lerp(.40,1,k/(count-1)),[rx,ry,rt]=sample(rach,u);
         const a=1.57+(k%2?-1:1)*between(.44,1.03);
-        const [px,py]=stalk(rx,ry,a,size*between(.23,.45),.43*Math.cos(a),when+.045*u,depth+.3);
+        const [px,py]=stalk(rx,ry,a,size*between(.36,.60),.43*Math.cos(a),when+.045*u,depth+.3);
         note(k===count-1&&rand()<.29?2:1,px,py,1.57+between(-.48,.48),size*between(.64,1.01)*(1.09-u*.23),between(.70,1.0),when+.08+.05*u,depth+1);
       }
     }
@@ -200,7 +203,7 @@ function grow(species,layout,seed) {
      }
      side*=-1;
      idx++;
-     node+=spacing*(order===0?between(24,42):between(15,24))*(species==='pea'?1.23:1)*(.93+.15*Math.sin(idx*.75+phases[5]));
+     node+=1.20*spacing*(order===0?between(24,42):between(15,24))*(species==='pea'?1.23:1)*(.93+.15*Math.sin(idx*.75+phases[5]));
    }
  }
  const rails=supports[layout][species],leaders=[];
@@ -230,7 +233,7 @@ function grow(species,layout,seed) {
        addStem(twig,diam*.38,b,b+.115,d-.5,0);dress(twig,2,b,b+.115,d-.5);
      }
      index++; side*=-1;
-     branchDistance+=sprig?between(40,64):between(60,100);
+     branchDistance+=sprig?between(47,72):between(80,122);
    }
  });
  if(layout==='frame') {
@@ -258,10 +261,8 @@ function grow(species,layout,seed) {
    const first=leaders[0];
    if(species==='ivy'){
      const canopy=fork(first,[47,234],[[76,217],[89,180],[88,147],[104,120],[92,89],[132,68],[172,82],[218,56],[258,65],[303,51]],.82,1.8,1.26,.70);
-     fork(first,[53,166],[[53,125],[78,101],[118,100],[154,76],[190,83],[225,66]],.79,3.5,1.50,.69);
      fork(canopy,[134,68],[[146,83],[139,105],[153,121],[152,144],[165,155],[159,173]],.91,8.2,1.30,.60,true);
      fork(canopy,[217,56],[[242,68],[251,87],[269,98],[277,119],[274,140],[285,155],[281,174]],.96,6.7,1.09,1.05,true);
-     fork(first,[67,120],[[77,146],[81,164],[69,184],[75,201]],.81,7.2,1.16,.67,true);
    } else if(species==='bell'){
      const canopy=fork(first,[48,191],[[69,156],[105,130],[118,87],[152,70],[185,86],[223,71]],.83,2.2,1.25,.74);
      fork(canopy,[151,70],[[162,87],[167,106],[154,125],[164,145],[160,162]],.96,7.6,1.39,.68,true);
@@ -270,6 +271,22 @@ function grow(species,layout,seed) {
      fork(canopy,[131,105],[[148,116],[157,130],[159,145],[174,152]],.93,7.3,1.20,.70,true);
    }
  }
+ // Retain the connection between each terminal stalk and its blade so a
+ // dormant node cannot leave an empty petiole in a narrow composition.
+ const pointKey = (x,y) => x.toFixed(4) + ',' + y.toFixed(4);
+ const attached = new Map(organs.map(o => [pointKey(o.x,o.y),o.seed]));
+ const starts = new Set(stems.map(s => pointKey(...s.line.pts[0])));
+ for (const stem of stems) {
+   if (stem.type !== 1) continue;
+   const end = pointKey(...stem.line.pts.at(-1));
+   if (!starts.has(end)) stem.terminal = attached.get(end);
+ }
+ const kinds = ['leaf','flower','bud'];
+ const drafts = organs.map(o => ({...o, species, kind:kinds[o.kind]}));
+ organs = spaceOrgans(drafts,{width,height,gap:sprig ? 2.8 : 4.2})
+   .map(o => ({...o, kind:kinds.indexOf(o.kind)}));
+ const living = new Set(organs.map(o => o.seed));
+ const bearingStems = stems.filter(s => s.terminal === undefined || living.has(s.terminal));
  // Volumetric sky visibility. Each organ deposits an inclined, depth-separated
  // ellipsoid of foliage. Integrate extinction toward a stratified sky dome and
  // an extended directional light, starting beyond the organ's own surface.
@@ -312,7 +329,7 @@ function grow(species,layout,seed) {
  function include(x,y) {
    left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
  }
- for(const {line} of stems) for(const [x,y] of line.pts) include(x,y);
+ for(const {line} of bearingStems) for(const [x,y] of line.pts) include(x,y);
  for(const o of organs) {
    const cos=Math.cos(o.angle),sin=Math.sin(o.angle);
    for(const [u,v] of [[-.18,-.26],[-.18,.26],[.28,-.63],[.28,.63],[.8,-.38],[.8,.38],[1.1,0]]) {
@@ -322,10 +339,12 @@ function grow(species,layout,seed) {
  const rim=sprig?2.5:5, fit=Math.min((width-2*rim)/(right-left),(height-2*rim)/(bottom-top));
  const dx=(width-fit*(right+left))/2,dy=(height-fit*(bottom+top))/2;
  const q=(n,k=100)=>Math.round(k*n)/k;
- const outStems=stems.map(({line,w,start,end,depth,type})=>{
+ const outStems=bearingStems.map(({line,w,start,end,depth,type,terminal})=>{
    const n=Math.max(2,Math.ceil(line.len/(type===2?1.8:3.8))+1);
    const pts=[]; for(let i=0;i<n;i++){const [x,y]=sample(line,i/(n-1));pts.push(Math.round((x*fit+dx)*8),Math.round((y*fit+dy)*8));}
-   return [q(w*fit),q(start,1000),q(end,1000),q(depth),type,pts];
+   const path = [q(w*fit),q(start,1000),q(end,1000),q(depth),type,pts];
+   if (terminal !== undefined) path.push(terminal);
+   return path;
  });
  const outOrgans=organs.map(o=>[o.kind,q(o.x*fit+dx,8),q(o.y*fit+dy,8),q(o.angle,1000),q(o.length*fit,10),q(o.width*fit,10),q(o.birth,1000),q(o.depth),o.seed,q(o.light)]);
  return {specimen:[width,height,outStems,outOrgans],integrations};

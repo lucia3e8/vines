@@ -4,7 +4,7 @@ Three growing pixel-art vine studies. Serve the fieldbook with `python3 -m http.
 
 ## Use a vine on a website
 
-Copy `vine-frame.js`, `vines.js`, `specimens.js`, and `organs.js` from `dist/` into the same public directory. Load the component once and put ordinary HTML inside it.
+Copy `vine-frame.js`, `vines.js`, `specimens.js`, `spacing.js`, and `organs.js` from `dist/` into the same public directory. Load the component once and put ordinary HTML inside it.
 
 ```html
 <script type="module" src="/plants/vine-frame.js"></script>
@@ -30,4 +30,4 @@ The lower-level `drawVine(canvas, options)` function also supports `layout: 'spr
 
 ## Regenerate the plants
 
-Run `node simulation/grow.mjs` from this directory. The CPU solver generates the versioned specimen data in `dist/specimens.js`; the browser only needs the four rendering modules. The fieldbook itself is buildless.
+Run `node simulation/grow.mjs` from this directory. The CPU solver generates the versioned specimen data in `dist/specimens.js`; the browser only needs the five rendering modules. The fieldbook itself is buildless.
