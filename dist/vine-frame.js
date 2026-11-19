@@ -1,4 +1,5 @@
 import { drawVine } from './vines.js';
+import { encodeInkPng } from './eink-png.js';
 
 /**
  * A growing, transparent border for slotted HTML. The host's size is set by
@@ -16,6 +17,8 @@ export class VineFrame extends HTMLElement {
     const root = this.attachShadow({mode:'open'});
     root.innerHTML = `<style>
       :host{display:block;position:relative;isolation:isolate}
+      :host([appearance="eink"]){background:white;color:black}
+      :host([appearance="eink"]) canvas{image-rendering:pixelated}
       canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
     </style><slot></slot><canvas aria-hidden="true"></canvas>`;
     this.#canvas = root.querySelector('canvas');
@@ -52,7 +55,11 @@ export class VineFrame extends HTMLElement {
   /** Export only the vine at its current display size and device pixel ratio. */
   toBlob(callback) {
     this.#paint();
-    this.#canvas.toBlob(callback, 'image/png');
+    if (this.getAttribute('appearance') === 'eink') {
+      encodeInkPng(this.#canvas).then(callback, () => callback(null));
+    } else {
+      this.#canvas.toBlob(callback, 'image/png');
+    }
   }
 }
 if (!customElements.get('vine-frame')) customElements.define('vine-frame', VineFrame);

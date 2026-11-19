@@ -27,7 +27,7 @@ function prepare(specimen, species) {
   return result;
 }
 
-function rasterStems(ctx, cache, sim, growth, sx, sy, pixel, species) {
+function rasterStems(ctx, cache, sim, growth, sx, sy, pixel, species, inkMode) {
   const layer=cache.layer;
   const w=Math.ceil(sim.width*sx/pixel), h=Math.ceil(sim.height*sy/pixel);
   if (layer.width!==w || layer.height!==h) {layer.width=w;layer.height=h;}
@@ -39,7 +39,7 @@ function rasterStems(ctx, cache, sim, growth, sx, sy, pixel, species) {
     const reached=clamp((growth-birth)/(finish-birth),0,1)*((pts.length>>1)-1);
     let priorX=pts[0]*sx/(8*pixel), priorY=pts[1]*sy/(8*pixel);
     const isWood=type===0&&diam>2;
-    const base=type===2?palette[4]:isWood?palette[1]:depth>4.5?palette[2]:palette[1];
+    const base=inkMode?'#000':type===2?palette[4]:isWood?palette[1]:depth>4.5?palette[2]:palette[1];
     ink.fillStyle=base;
     for(let i=1;i<=Math.ceil(reached);i++){
       const part=Math.min(1,reached-i+1);
@@ -54,7 +54,7 @@ function rasterStems(ctx, cache, sim, growth, sx, sy, pixel, species) {
         const ix=Math.round(priorX+t*dx),iy=Math.round(priorY+t*dy);
         ink.fillRect(ix,iy,width,width);
       }
-      if(isWood && i%9<5){
+      if(!inkMode && isWood && i%9<5){
         ink.fillStyle=depth<4?palette[2]:palette[3];
         ink.fillRect(Math.round(x),Math.round(y),1,1);
         ink.fillStyle=base;
@@ -134,7 +134,9 @@ export function drawVine(canvas, options={}) {
   const ox=(w-sim.width*sx*scale)*.5,oy=(h-sim.height*sy*scale)*.5;
   ctx.setTransform(scale*cw/w,0,0,scale*ch/h,ox*cw/w,oy*ch/h);
   ctx.imageSmoothingEnabled=false;
-  const pixel=sprig?1.52:1.68;
+  const inkMode=appearance==='eink';
+  const nominalPixel=sprig?1.52:1.68;
+  const pixel=inkMode?Math.max(nominalPixel,1/(scale*ratio)):nominalPixel;
 
   const seed=Number.isFinite(options.seed)?Math.trunc(options.seed):0;
   if (cache.composition?.sim !== sim || cache.composition.width !== w || cache.composition.height !== h || cache.composition.seed !== seed) {
@@ -147,7 +149,7 @@ export function drawVine(canvas, options={}) {
     const paths = sim.paths.filter(path => path[6] === undefined || living.has(path[6]));
     cache.composition = {sim, width:w, height:h, seed, organs, model:{...sim,paths}};
   }
-  rasterStems(ctx,cache,cache.composition.model,growth,sx,sy,pixel,species);
+  rasterStems(ctx,cache,cache.composition.model,growth,sx,sy,pixel,species,inkMode);
   for(const node of cache.composition.organs) {
     const age=growth-node.birth;
     if(age<=0) continue;

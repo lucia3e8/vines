@@ -4,10 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f6f5ed">
-  <meta name="description" content="A living fieldbook of pixel-art vines. Observe three specimens, replay their growth, and export a transparent frame.">
+  <meta name="description" content="A living fieldbook of pixel-art vines. Replay three climbing plants in color or black and white, and export a frame at any growth stage.">
   <title>Vine studies · Underleaf</title>
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <link rel="preload" href="fonts/instrument.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    if (new URL(location.href).searchParams.get('appearance') === 'eink') {
+      document.documentElement.classList.add('eink');
+      document.querySelector('meta[name="theme-color"]').content = '#ffffff';
+    }
+  </script>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -57,10 +63,14 @@
           <button data-layout="frame" aria-pressed="true"><svg><use href="#i-frame"/></svg>Frame</button>
           <button data-layout="text" aria-pressed="false"><svg><use href="#i-type"/></svg>Text</button>
         </div></div>
-        <div class="backdrop-row"><h3>Backdrop</h3><div id="tones" aria-label="Plate backdrop"><button title="Forest backdrop" aria-label="Forest backdrop" aria-pressed="true" data-tone="forest"><span></span></button><button title="Parchment backdrop" aria-label="Parchment backdrop" aria-pressed="false" data-tone="paper"><span></span></button></div></div>
+        <div class="appearance-row"><h3>Appearance</h3><div id="tones" class="placement" role="group" aria-label="Appearance">
+          <button title="Forest backdrop" aria-label="Forest backdrop" aria-pressed="true" data-tone="forest"><span></span>Forest</button>
+          <button title="Parchment backdrop" aria-label="Parchment backdrop" aria-pressed="false" data-tone="paper"><span></span>Paper</button>
+          <button aria-pressed="false" data-tone="eink"><span></span>E-ink</button>
+        </div></div>
       </aside>
     </div>
-    <section class="notes" id="notes" aria-label="Field notes"><div class="note-head"><svg><use href="#i-notes"/></svg><h2>Field notes</h2></div><p id="note"></p><div class="palette"><span>Leaf palette</span><div id="chips"></div></div></section>
+    <section class="notes" id="notes" aria-label="Field notes"><div class="note-head"><svg><use href="#i-notes"/></svg><h2>Field notes</h2></div><p id="note"></p><div class="palette"><span id="paletteLabel">Leaf palette</span><div id="chips"></div></div></section>
   </main>
   <dialog id="method"><div class="dialog-head"><img src="mark.svg" width="29" height="29" alt=""><button id="closeMethod" aria-label="Close method"><svg><use href="#i-close"/></svg></button></div><h2>Growth <em>method</em></h2><div id="methodCopy"></div><a class="dialog-action" href="underleaf-renderer.zip" download>Download the renderer <svg><use href="#i-save"/></svg></a></dialog>
   <p id="status" class="sr-only" role="status"></p>

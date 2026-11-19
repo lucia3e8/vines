@@ -4,7 +4,7 @@ Three growing pixel-art vine studies. Serve the fieldbook with `python3 -m http.
 
 ## Use a vine on a website
 
-Copy `vine-frame.js`, `vines.js`, `specimens.js`, `spacing.js`, and `organs.js` from `dist/` into the same public directory. Load the component once and put ordinary HTML inside it.
+Copy `vine-frame.js`, `vines.js`, `eink-png.js`, `specimens.js`, `spacing.js`, and `organs.js` from `dist/` into the same public directory. Load the component once and put ordinary HTML inside it.
 
 ```html
 <script type="module" src="/plants/vine-frame.js"></script>
@@ -24,10 +24,10 @@ Copy `vine-frame.js`, `vines.js`, `specimens.js`, `spacing.js`, and `organs.js` 
 </vine-frame>
 ```
 
-`species` accepts `ivy`, `pea`, or `bell`. Use `placement="frame"` for a rectangular border, or `placement="text"` for arcing sprays around a short central inscription. Set `appearance="light"` on pale backgrounds. Animate or scrub by changing `growth` between `0` and `1`. The border follows the host's dimensions, leaves links and controls clickable, and exports a transparent PNG with the component's `toBlob(callback)` method.
+`species` accepts `ivy`, `pea`, or `bell`. Use `placement="frame"` for a rectangular border, or `placement="text"` for arcing sprays around a short central inscription. Set `appearance="light"` for color on pale backgrounds or `appearance="eink"` for black ink on white paper. Animate or scrub by changing `growth` between `0` and `1`. The border follows the host's dimensions, leaves links and controls clickable, and exports the current stage with `toBlob(callback)`. Color exports have a transparent background. E-ink exports are opaque, one-bit grayscale PNGs with a white background.
 
-The lower-level `drawVine(canvas, options)` function also supports `layout: 'sprig'` for small cuttings. The two frame compositions and cutting are separately grown for each species.
+The lower-level `drawVine(canvas, options)` function accepts `appearance: 'eink'` and supports `layout: 'sprig'` for small cuttings. The two frame compositions and cutting are separately grown for each species.
 
 ## Regenerate the plants
 
-Run `node simulation/grow.mjs` from this directory. The CPU solver generates the versioned specimen data in `dist/specimens.js`; the browser only needs the five rendering modules. The fieldbook itself is buildless.
+Run `node simulation/grow.mjs` from this directory. The CPU solver generates the versioned specimen data in `dist/specimens.js`; the browser only needs the six browser modules. The fieldbook itself is buildless.

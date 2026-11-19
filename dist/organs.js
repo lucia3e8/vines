@@ -162,10 +162,11 @@ function flowerSurface(s, u, v) {
   return null;
 }
 
-const sheets = [];
+const colorSheets = [], inkSheets = [];
 const sprites = new Map();
 const sheetSize = 512;
-function allocate(w, h) {
+function allocate(w, h, ink) {
+  const sheets = ink ? inkSheets : colorSheets;
   let sheet = sheets.at(-1);
   if (sheet && sheet.x + w + 1 > sheetSize) { sheet.y += sheet.row + 1; sheet.x = 0; sheet.row = 0; }
   if (!sheet || sheet.y + h + 1 > sheetSize) {
@@ -220,9 +221,105 @@ export function organEnvelope(organ) {
   return {points, pixelMargin};
 }
 
+// A second cut inside each display pixel lets a fine white rib survive in small leaves.
+// The original coverage mask supplies the exact stepped silhouette for every growth stage.
+const inkRes = 2;
+function engrave(mask, box, s, cell, getPoint) {
+  const tile = box.sheet.ctx.createImageData(box.w, box.h);
+  const stride = mask.width;
+  const filled = (x,y) => x >= 0 && y >= 0 && x < box.w && y < box.h &&
+    mask.data[4 * ((y >> 1) * stride + (x >> 1)) + 3] !== 0;
+  const inkStep = cell / inkRes;
+  const {species,kind,length,width,step} = s;
+  const face = s.facing > 0 ? 1 : -1;
+  const exposure = .62 * s.light + .22 * s.shimmer + .16 * Math.abs(s.facing);
+  const openFace = exposure > (species === 'ivy' ? .82 : species === 'pea' ? .61 : .72);
+  const leaf = kind === 'leaf';
+  const creaseWidth = inkStep * .57;
+  const {edgeRadius, miniature} = s;
+  const sideRibs = species === 'ivy'
+    ? [[.06,.29,-.52],[.078,.27,.44],[.35,.61,-.17],[.41,.67,.14]]
+    : [[.19,.44,-.36],[.32,.59,.32],[.51,.73,-.23]];
+  const veins = (u,v) => {
+    // Truncate branches before the margin so the tip and lobes keep a solid rim.
+    const mid = (.012 * Math.sin(4.8 * u + s.phase) - .006) * width;
+    if (u > .018 && u < .89 && Math.abs(v*width-mid) < creaseWidth*(1.17-.41*u)) return true;
+    if (length < 14 || step < 2) return false;
+    for (let i = 0; i < sideRibs.length; i++) {
+      if (i >= 2 && length < (species === 'ivy' ? 28 : 23)) break;
+      const [start,end,extent] = sideRibs[i];
+      const t = v / extent;
+      if (t <= .035 || t >= .84) continue;
+      const run = (end-start)*length, rise = extent*width;
+      const ribX = start + (end-start)*t + .024*Math.sin(Math.PI*t);
+      const distance = Math.abs((u-ribX)*length * rise) / Math.hypot(run,rise);
+      if (distance < creaseWidth*(1.01-.25*t)) return true;
+    }
+    return false;
+  };
+  const regions = kind === 'flower' && species === 'pea' && step > 0 ? new Uint8Array(box.w*box.h) : null;
+  for (let y=0; y<box.h; y++) for (let x=0; x<box.w; x++) {
+    if (!filled(x,y)) continue;
+    const p = 4*(y*box.w+x);
+    tile.data[p+3] = 255;
+    const [u,v] = getPoint(x,y);
+    const edge = !filled(x-edgeRadius,y) || !filled(x+edgeRadius,y) || !filled(x,y-edgeRadius) || !filled(x,y+edgeRadius);
+    let paper;
+    if (leaf && miniature) {
+      // A miniature has room for one connected pale cut and a substantial dark heel.
+      const arch = Math.sin(Math.PI*clamp((u-.19)/.69));
+      const side = v*face;
+      paper = u > .19 && u < .88 && side > -.037 && side < (.17 + .18*exposure)*arch;
+    } else if (leaf) {
+      const rib = veins(u,v);
+      const side = v * face;
+      // One smooth crescent of reflected light on the face that turns toward the sky.
+      const arch = Math.sin(Math.PI * clamp((u-.025)/.95));
+      if (openFace) {
+        const shadow = side < -.10 - .20*arch || u < .065;
+        paper = !rib && !shadow;
+      } else {
+        const window = species === 'ivy' ? .25 : species === 'pea' ? .12 : .15;
+        const blade = side > .067 && side < window * arch * (exposure + .1) &&
+          u > .12 && u < .85;
+        paper = rib || (blade && (species !== 'ivy' || exposure > .59));
+      }
+    } else if (kind === 'bud' || step === 0) {
+      const seam = v + .035*Math.sin(3.1*u);
+      paper = u > .27 && seam < .05 && seam > -.17;
+    } else if (species === 'ivy') {
+      paper = mask.data[4*((y>>1)*stride+(x>>1))] > 125;
+    } else if (contains(outlines.sepal,u,v)) {
+      paper = false;
+    } else if (species === 'pea') {
+      // The banner, wings and keel overlap. A single dark stroke defines each overlap.
+      const region = contains(outlines.keel,u,v) ? 3 : contains(outlines.wing,u,v) ? 2 : 1;
+      regions[y*box.w+x] = region;
+      const lowerLip = region === 3 && v > .255 + .085*Math.sin(3.8*u);
+      paper = !lowerLip && (region !== 2 || u > (miniature ? .53 : .38) || v < -.045);
+    } else {
+      const throat = ((u-.895)/.097)**2 + ((v+.02)/.29)**2;
+      const groove = (.13+.32*u*u)*.36;
+      paper = throat >= 1 && !(u < .67 && v > groove && v < groove+.05) && !(u > .71 && v > .22 + .12*Math.sin(4.5*u));
+      if (u > .83 && u < .98 && Math.abs(v-.045) < .047) paper = true;
+    }
+    if (paper && !edge) tile.data[p] = tile.data[p+1] = tile.data[p+2] = 255;
+  }
+  if (regions) {
+    for (let y=1; y<box.h-1; y++) for (let x=1; x<box.w-1; x++) {
+      const p = y*box.w+x, region = regions[p];
+      if (region < 2) continue;
+      if ([regions[p-1],regions[p+1],regions[p-box.w],regions[p+box.w]].some(n => n>0 && n<region)) {
+        tile.data[4*p] = tile.data[4*p+1] = tile.data[4*p+2] = 0;
+      }
+    }
+  }
+  return tile;
+}
+
 const unfoldWidths = [.37,.59,.82,1];
 const coverSamples = [[-.27,-.21],[.23,-.29],[-.21,.28],[.29,.18]];
-function bake(key, species, kind, length, width, orientation, light, variant, step) {
+function bake(key, species, kind, length, width, orientation, light, variant, step, ink, miniature, edgeRadius) {
   const a = orientation, sine = Math.sin(a), cosine = Math.cos(a);
   const bend = (rand(variant + 632) - .5) * .34;
   const skew = (rand(variant + 73) - .5) * .30;
@@ -241,8 +338,10 @@ function bake(key, species, kind, length, width, orientation, light, variant, st
     xs.push(cosine * length * u - sine * w * v); ys.push(sine * length * u + cosine * w * v);
   }
   const left = Math.floor(Math.min(...xs) / cell) - 1, top = Math.floor(Math.min(...ys) / cell) - 1;
-  const box = allocate(Math.ceil(Math.max(...xs) / cell) - left + 1, Math.ceil(Math.max(...ys) / cell) - top + 1);
-  const data = box.sheet.ctx.createImageData(box.w, box.h);
+  const cols = Math.ceil(Math.max(...xs) / cell) - left + 1, rows = Math.ceil(Math.max(...ys) / cell) - top + 1;
+  const res = ink ? inkRes : 1;
+  const box = allocate(cols*res,rows*res,ink);
+  const data = box.sheet.ctx.createImageData(cols,rows);
   const sample = (x, y) => {
     const u = (cosine * x + sine * y) / length;
     if (u < -.18 || u > 1.09) return null;
@@ -252,7 +351,7 @@ function bake(key, species, kind, length, width, orientation, light, variant, st
     if (Math.abs(v) > .66) return null;
     return kind === 'leaf' ? leafSurface(surface, u, v) : flowerSurface(surface, u, v);
   };
-  for (let py = 0; py < box.h; py++) for (let px = 0; px < box.w; px++) {
+  for (let py = 0; py < rows; py++) for (let px = 0; px < cols; px++) {
     const x = (left + px + .5) * cell, y = (top + py + .5) * cell;
     let c = sample(x, y);
     if (!c) {
@@ -263,12 +362,24 @@ function bake(key, species, kind, length, width, orientation, light, variant, st
       }
       if (!c) continue;
     }
-    const p = 4 * (py * box.w + px);
+    const p = 4 * (py * cols + px);
     data.data[p] = c[0]; data.data[p+1] = c[1]; data.data[p+2] = c[2]; data.data[p+3] = 255;
   }
-  box.sheet.ctx.putImageData(data, box.x, box.y);
+  let tile = data;
+  if (ink) {
+    const getPoint = (px,py) => {
+      const x = (left + (px+.5)/res)*cell, y = (top + (py+.5)/res)*cell;
+      const u = (cosine*x + sine*y)/length;
+      let v = (-sine*x + cosine*y)/w;
+      v -= bend*Math.sin(Math.PI*clamp(u)) + skew*u*u + (3-step)*.027*u*u;
+      v /= 1 + (v>0 ? .11 : -.11)*Math.sin(surface.phase+u*.8);
+      return [u,v];
+    };
+    tile = engrave(data,box,{...surface,length,width:w,miniature,edgeRadius},cell,getPoint);
+  }
+  box.sheet.ctx.putImageData(tile, box.x, box.y);
   box.sheet.keys.push(key);
-  const sprite = {box, cell, left, top};
+  const sprite = {box, cell: cell/res, left: left*res, top: top*res};
   sprites.set(key, sprite);
   return sprite;
 }
@@ -284,9 +395,26 @@ export function drawOrgan(ctx, organ, growth = 1, appearance = 'dark') {
   const incidentLight = organ.light ?? .62;
   const light = Math.round(clamp(incidentLight - (appearance === 'light' ? .12 : 0)) * 15) / 15;
   const step = size < .16 ? 0 : size < .33 ? 1 : size < .58 ? 2 : 3;
-  const key = [species,kind,length,width,angle,light,variant,step].join('/');
-  const {box, cell, left, top} = sprites.get(key) || bake(key,species,kind,length,width,angle,light,variant,step);
-  const pitch = cell * Math.pow(size, .60);
+  const ink = appearance === 'eink';
+  const expansion = Math.pow(size, .60);
+  const transform = ink ? ctx.getTransform() : null;
+  let miniature = false, edgeRadius = 1;
+  if (ink) {
+    const scale = Math.min(Math.hypot(transform.a,transform.b), Math.hypot(transform.c,transform.d)) * expansion;
+    const pixel = clamp((length + width)*.046, 1.55, 2.75);
+    miniature = length*scale < 14 || width*scale < 7;
+    edgeRadius = clamp(Math.round(inkRes/(pixel*scale)), 1, 5);
+  }
+  const key = [species,kind,length,width,angle,light,variant,step,ink,miniature,edgeRadius].join('/');
+  const {box, cell, left, top} = sprites.get(key) || bake(key,species,kind,length,width,angle,light,variant,step,ink,miniature,edgeRadius);
+  const pitch = cell * expansion;
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(box.sheet.canvas, box.x, box.y, box.w, box.h, organ.x + left * pitch, organ.y + top * pitch, box.w * pitch, box.h * pitch);
+  let x = organ.x + left*pitch, y = organ.y + top*pitch, w = box.w*pitch, h = box.h*pitch;
+  if (ink && transform.b === 0 && transform.c === 0 && transform.a > 0 && transform.d > 0) {
+    const x0 = Math.round(x*transform.a + transform.e), y0 = Math.round(y*transform.d + transform.f);
+    w = (Math.round((x+w)*transform.a + transform.e) - x0)/transform.a;
+    h = (Math.round((y+h)*transform.d + transform.f) - y0)/transform.d;
+    x = (x0-transform.e)/transform.a; y = (y0-transform.f)/transform.d;
+  }
+  ctx.drawImage(box.sheet.canvas, box.x, box.y, box.w, box.h, x,y,w,h);
 }
