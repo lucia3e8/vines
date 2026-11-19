@@ -141,3 +141,4 @@ body.expanded{overflow:hidden}
 .eink :focus-visible{outline:2px dashed black;outline-offset:3px}
 .eink .viewer.enlarged{box-shadow:0 0 0 100vmax white}
 .eink dialog::backdrop{background:white}
+@media(max-width:380px){nav .current{display:none}}

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Underleaf library example</title>
+<style>
+  :root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; }
+  body { max-width: 54rem; margin: 2rem auto; padding: 0 1rem; }
+  vine-frame { display: grid; place-items: center; min-height: 18rem; padding: 1rem; text-align: center; background: #19281f; color: #f2f4dc; }
+  h1 { font: 2.5rem Georgia, serif; }
+  label { display: block; margin-block: 1rem; }
+  canvas { display: block; width: min(100%, 30rem); height: 12rem; background: white; }
+</style>
+<vine-frame id="border" species="ivy" placement="frame" growth="0.75"><h1>The winter garden</h1></vine-frame>
+<label>Growth <input id="growth" type="range" min="0" max="100" value="75"></label>
+<canvas id="ink" aria-label="Sweet pea in black ink"></canvas>
+<button id="save" type="button">Save one-bit PNG</button>
+<script type="module">
+  import '../vine-frame.js';
+  import { drawVine, encodeInkPng } from '../underleaf.js';
+
+  const border = document.querySelector('#border');
+  const ink = document.querySelector('#ink');
+  const growth = document.querySelector('#growth');
+  function render() {
+    const fraction = Number(growth.value) / 100;
+    border.setAttribute('growth', String(fraction));
+    drawVine(ink, {species:'pea', layout:'text', appearance:'eink', growth:fraction, pixelRatio:1});
+  }
+  growth.addEventListener('input', render);
+  new ResizeObserver(render).observe(ink);
+  render();
+
+  document.querySelector('#save').addEventListener('click', async () => {
+    const url = URL.createObjectURL(await encodeInkPng(ink));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'sweet-pea-eink.png';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
+  });
+</script>
+</html>

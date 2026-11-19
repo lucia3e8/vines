@@ -1,5 +1,8 @@
 {
   "name": "underleaf-vine-studies",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "package:library": "python3 scripts/package-library.py"
+  }
 }

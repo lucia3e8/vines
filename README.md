@@ -1,33 +1,35 @@
 # Underleaf
 
-Three growing pixel-art vine studies. Serve the fieldbook with `python3 -m http.server 8000 --directory dist`.
+This checkout contains the fieldbook, the reusable **underleaf-vines** browser library, and the source growth simulation.
 
-## Use a vine on a website
+## Use the library in another project
 
-Copy `vine-frame.js`, `vines.js`, `eink-png.js`, `specimens.js`, `spacing.js`, and `organs.js` from `dist/` into the same public directory. Load the component once and put ordinary HTML inside it.
+The versioned npm tarball is in `dist/releases/`. From a consuming project on Selene:
 
-```html
-<script type="module" src="/plants/vine-frame.js"></script>
-<style>
-  .plant-panel {
-    display: grid;
-    place-items: center;
-    min-height: 16rem;
-    padding: 3.5rem;
-    background: #19281f;
-    color: #f4f3df;
-    text-align: center;
-  }
-</style>
-<vine-frame class="plant-panel" species="ivy" placement="frame" growth="0.82">
-  <h2>The winter garden</h2>
-</vine-frame>
+```sh
+mkdir -p vendor
+cp /home/lucia/growth/vine-studies/dist/releases/underleaf-vines-1.0.0.tgz vendor/
+npm install ./vendor/underleaf-vines-1.0.0.tgz
 ```
 
-`species` accepts `ivy`, `pea`, or `bell`. Use `placement="frame"` for a rectangular border, or `placement="text"` for arcing sprays around a short central inscription. Set `appearance="light"` for color on pale backgrounds or `appearance="eink"` for black ink on white paper. Animate or scrub by changing `growth` between `0` and `1`. The border follows the host's dimensions, leaves links and controls clickable, and exports the current stage with `toBlob(callback)`. Color exports have a transparent background. E-ink exports are opaque, one-bit grayscale PNGs with a white background.
+Import `underleaf-vines/element` for a responsive HTML border, or import `drawVine` and `encodeInkPng` from `underleaf-vines` for canvas artwork. The [library guide](dist/README.md) covers the API, growth, and color and one-bit PNG export. The [standalone example](dist/examples/basic.html) exercises both interfaces.
 
-The lower-level `drawVine(canvas, options)` function accepts `appearance: 'eink'` and supports `layout: 'sprig'` for small cuttings. The two frame compositions and cutting are separately grown for each species.
+## Run the fieldbook
 
-## Regenerate the plants
+```sh
+python3 -m http.server 8000 --directory dist
+```
 
-Run `node simulation/grow.mjs` from this directory. The CPU solver generates the versioned specimen data in `dist/specimens.js`; the browser only needs the six browser modules. The fieldbook itself is buildless.
+Open `http://localhost:8000/` for the fieldbook, `/?appearance=eink` for e-ink, or `/examples/basic.html` for the minimal integration.
+
+## Build a release
+
+The simulations are checked in. To change the underlying compositions, edit `simulation/grow.mjs` and run `node simulation/grow.mjs`. Consumers only need the browser package.
+
+Set the release version in `dist/package.json`, update the versioned install examples and fieldbook download link, and run:
+
+```sh
+npm run package:library
+```
+
+This runs `npm pack` on the library manifest and builds `dist/underleaf-renderer.zip` from the same packaged files. The fieldbook, fonts, hosting configuration, and release archives are outside the package allowlist.

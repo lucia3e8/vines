@@ -109,7 +109,8 @@ export function drawVine(canvas, options={}) {
   const w=options.width ?? canvas.clientWidth;
   const h=options.height ?? canvas.clientHeight;
   if(!(w>0 && h>0)) return;
-  const ratio=Math.min(3,globalThis.devicePixelRatio||1);
+  const requestedRatio=options.pixelRatio;
+  const ratio=Math.min(3,Number.isFinite(requestedRatio) && requestedRatio>0 ? requestedRatio : globalThis.devicePixelRatio||1);
   const cw=Math.max(1,Math.round(w*ratio)), ch=Math.max(1,Math.round(h*ratio));
   if(canvas.width!==cw) canvas.width=cw;
   if(canvas.height!==ch) canvas.height=ch;

@@ -1,0 +1,32 @@
+{
+  "name": "underleaf-vines",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Growing botanical pixel-art borders for the browser, in color or one-bit ink.",
+  "type": "module",
+  "main": "./underleaf.js",
+  "types": "./underleaf.d.ts",
+  "exports": {
+    ".": {
+      "types": "./underleaf.d.ts",
+      "import": "./underleaf.js"
+    },
+    "./element": {
+      "types": "./vine-frame.d.ts",
+      "import": "./vine-frame.js"
+    }
+  },
+  "sideEffects": ["./vine-frame.js"],
+  "files": [
+    "underleaf.js",
+    "underleaf.d.ts",
+    "vine-frame.js",
+    "vine-frame.d.ts",
+    "vines.js",
+    "specimens.js",
+    "spacing.js",
+    "organs.js",
+    "eink-png.js",
+    "examples/basic.html"
+  ]
+}
