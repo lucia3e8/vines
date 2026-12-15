@@ -13,13 +13,15 @@ const PRIMARY = new Set(['leader', 'canopy', 'pendant', 'lateral']);
 const WOODY = new Set([...PRIMARY, 'twig']);
 
 // radius: leader base radius; leaf: blade length range; ratio: width / length;
-// petiole: stalk length / blade length; node: internode range; roll:
+// petiole: visible stalk length / blade length; stalk: petiole radius / leader
+// radius; node: internode range; bloom: share of nodes that flower; roll:
 // phyllotactic advance around the stem per node (radians).
 const SPECIES = {
-  ivy: { radius: 0.042, leaf: [0.22, 0.38], ratio: [0.85, 1.05], petiole: [0.35, 0.6], node: [0.2, 0.3], roll: 2.6, wander: 0.014 },
-  pea: { radius: 0.030, leaf: [0.15, 0.22], ratio: [0.5, 0.64], petiole: [0.12, 0.16], node: [0.27, 0.4], roll: 2.4, wander: 0.02 },
-  bell: { radius: 0.034, leaf: [0.24, 0.36], ratio: [0.42, 0.54], petiole: [0.16, 0.3], node: [0.22, 0.32], roll: 2.4, wander: 0.02 },
+  ivy: { radius: 0.082, leaf: [0.254, 0.36], ratio: [1.04, 1.2], petiole: [0.16, 0.42], stalk: 0.46, node: [0.12, 0.17], bloom: 0.66, roll: 2.6, wander: 0.01 },
+  pea: { radius: 0.07, leaf: [0.15, 0.2], ratio: [0.66, 0.78], petiole: [0.04, 0.08], stalk: 0.5, node: [0.17, 0.25], bloom: 0.94, roll: 2.4, wander: 0.012 },
+  bell: { radius: 0.076, leaf: [0.23, 0.32], ratio: [0.58, 0.7], petiole: [0.08, 0.16], stalk: 0.48, node: [0.165, 0.22], bloom: 0.94, roll: 2.4, wander: 0.012 },
 };
+const TAPER = 0.36;      // how much a woody shoot thins from base to tip (as in stems3d)
 export const speciesNames = Object.keys(SPECIES);
 
 function deepFreeze(value) {
@@ -37,6 +39,7 @@ export function grow3d(species = 'ivy', form = 'column', seed = 1) {
   const arm = createArmature(form, rand);
   const solid = Number.isFinite(arm.supportDistance([0, 1, 0]));
   const stems = [], drafts = [], seeds = new Set();
+  let nodes = 0, blooms = rand();
   const rhythm = rand() * TAU;
 
   // ---- Primitives ----------------------------------------------------------
@@ -50,7 +53,7 @@ export function grow3d(species = 'ivy', form = 'column', seed = 1) {
 
   function addStem(kind, pts, radius, birth, finish, extra = {}, hint) {
     const curve = makeCurve(pts, hint ?? arm.outwardDir(pts[0]), WOODY.has(kind) ? 0.03 : 0.02);
-    const stem = { id: stems.length, kind, radius, birth, finish, ...extra, ...curve };
+    const stem = { id: stems.length, kind, radius, birth, finish, floorY: arm.floorY, ...extra, ...curve };
     stems.push(stem);
     return stem;
   }
@@ -84,8 +87,8 @@ export function grow3d(species = 'ivy', form = 'column', seed = 1) {
     for (let i = 0; i < n; i++) {
       const t = (i + 0.5) / n;
       const d = normalize(weighted([f.T, 1 - 0.55 * t], [sideways, spread * (0.35 + 0.9 * t)],
-        [out, 0.25 + 0.55 * t], [UP, lift * (1 - t) - droop * t * t]), f.T);
-      q = settle(madd(q, d, len / n), 0.03);
+        [out, (0.25 + 0.55 * t) * (arm.branching.reach ?? 1)], [UP, lift * (1 - t) - droop * t * t]), f.T);
+      q = settle(madd(q, d, len / n), parent.radius * 0.8);
       pts.push(q);
     }
     return pts;
@@ -106,13 +109,17 @@ export function grow3d(species = 'ivy', form = 'column', seed = 1) {
     return pts;
   }
 
+  // Share of an organ's length its stalk is sunk into it, so the print has a
+  // solid joint rather than two parts meeting at a point.
+  const SOCKET = { leaf: 0.08, bud: 0.08, umbel: 0.1, flower: 0.03 };
+
   // Register an organ at a stalk tip; every bearer keeps the stalk alive.
   function organ(kind, pos, forward, upHint, len, width, birth, duration, anchor, bearers, extra = {}) {
     let id;
     do id = Math.floor(rand() * 2147483647); while (seeds.has(id));
     seeds.add(id);
     const f = normalize(forward, UP), up = perpendicular(f, upHint), right = cross(up, f);
-    drafts.push({ seed: id, kind, species, pos, forward: f, right, up, length: len, width, birth, finish: birth + duration, anchor, stem: bearers[0].id, ...extra });
+    drafts.push({ seed: id, kind, species, joint: pos, socket: SOCKET[kind], forward: f, right, up, length: len, width, birth, finish: birth + duration, anchor, stem: bearers[0].id, ...extra });
     for (const stem of bearers) stem.bears.push(id);
     return id;
   }
@@ -126,129 +133,144 @@ export function grow3d(species = 'ivy', form = 'column', seed = 1) {
     return r;
   }
 
-  // Slender filament axis; the geometry layer coils it progressively.
-  function tendril(p, dir, reach, birth, extra = {}) {
-    const pull = [between(-0.4, 0.4), between(-0.1, 0.5), between(-0.4, 0.4)];
-    return addStem('tendril', bend(p, dir, reach, pull, 8), S.radius * 0.2, birth, birth + 0.1, {
-      coil: { turns: between(2.5, 4.5), radius: reach * between(0.07, 0.11), hand: sign(), start: between(0.3, 0.45), wobble: rand() },
+  // Short sturdy axis of a ceramic scroll; the geometry layer winds it up.
+  function tendril(p, dir, birth, extra = {}) {
+    const pull = [between(-0.3, 0.3), between(0, 0.4), between(-0.3, 0.3)], size = between(0.9, 1.1) * arm.organScale;
+    return addStem('tendril', bend(p, dir, 0.23 * size, pull, 8), between(0.023, 0.027), birth, birth + 0.1, {
+      coil: { turns: between(1.8, 2.5), radius: 0.07 * size, hand: sign(), start: between(0.2, 0.3), wobble: rand() },
       ...extra,
     });
   }
 
   // ---- Species clusters ----------------------------------------------------
-  // n: { stem, f, p, T, out, phi, size, birth, pos, order, flowers }
-  function leaf(n, r, k = 1) {
-    const a = between(0.75, 1.35), L = n.size * k;
+  // n: { id, stem, f, p, r, T, out, phi, size, birth, pos, order, flowers },
+  // where r is the stem radius at the node: stalks start on the centerline,
+  // so every stalk is r plus the short stub that shows.
+  const stalkRadius = S.radius * S.stalk * arm.stemScale;
+  function leaf(n, r, k = 1, rank = 0) {
+    const a = between(0.95, 1.4), L = n.size * k;
     const d0 = normalize(weighted([r, Math.sin(a)], [n.T, Math.cos(a)]));
-    const stalk = addStem('petiole', bend(n.p, d0, L * between(...S.petiole), weighted([UP, 0.4], [n.out, 0.25])),
-      S.radius * 0.3, n.birth, n.birth + 0.03, { bears: [], parent: n.stem.id });
+    const stalk = addStem('petiole', bend(n.p, d0, n.r + L * between(...S.petiole), weighted([UP, 0.25], [n.out, 0.2])),
+      stalkRadius, n.birth, n.birth + 0.03, { bears: [], parent: n.stem.id });
     const tip = tipOf(stalk);
-    organ('leaf', tip.p, weighted([tip.T, 1], [DOWN, between(0.2, 0.5)], [r, 0.2]), weighted([UP, 1], [n.out, 0.5], [r, 0.3]),
-      L, L * between(...S.ratio), n.birth + 0.014, 0.15, n.p, [stalk]);
+    organ('leaf', tip.p, weighted([tip.T, 0.8], [DOWN, between(0.3, 0.8)]), weighted([n.out, 1.2], [UP, 0.5], [r, 0.5]),
+      L, L * between(...S.ratio), n.birth + 0.014, 0.15, n.p, [stalk], { node: n.id, rank });
+  }
+
+  // A fat bud on a stub of its own, tucked in beside the foliage.
+  function budOn(n, r, len, ratio) {
+    const stalk = addStem('pedicel', bend(n.p, normalize(weighted([r, 1], [n.T, 0.5], [n.out, 0.3])), n.r + len * between(0.1, 0.25), scale(n.out, 0.2), 4),
+      stalkRadius * 0.9, n.birth + 0.02, n.birth + 0.05, { bears: [], parent: n.stem.id });
+    const tip = tipOf(stalk);
+    organ('bud', tip.p, weighted([tip.T, 1], [n.out, 0.3]), UP, len, len * ratio, n.birth + 0.05, 0.12, n.p, [stalk], { node: n.id });
   }
 
   function ivyCluster(n) {
     leaf(n, radial(n.f, n.phi, n.out));
-    if (n.order < 2 && n.pos > 0.3 && rand() < 0.1) {
-      const r = radial(n.f, n.phi + 2.2, n.out, 0.9);
-      const stalk = addStem('pedicel', bend(n.p, normalize(weighted([r, 0.8], [n.T, 0.4], [UP, 0.4])), n.size * between(0.3, 0.45), scale(UP, 0.3)),
-        S.radius * 0.3, n.birth + 0.02, n.birth + 0.06, { bears: [], parent: n.stem.id });
-      const tip = tipOf(stalk), d = between(0.15, 0.2) * arm.organScale;
-      organ('umbel', tip.p, tip.T, UP, d, d, n.birth + 0.05, 0.2, n.p, [stalk]);
-    }
+    leaf(n, radial(n.f, n.phi + Math.PI, n.out, 0.5), 0.92, 1);
+    const r = radial(n.f, n.phi + 2.2, n.out, 0.9);
+    if (n.flowers) {
+      const d = between(0.187, 0.247) * arm.organScale;
+      const stalk = addStem('pedicel', bend(n.p, normalize(weighted([r, 0.9], [n.out, 0.5], [n.T, 0.2], [UP, 0.2])), n.r + d * between(0.15, 0.35), scale(UP, 0.2)),
+        stalkRadius, n.birth + 0.02, n.birth + 0.06, { bears: [], parent: n.stem.id });
+      const tip = tipOf(stalk);
+      organ('umbel', tip.p, weighted([tip.T, 1], [n.out, 0.4]), UP, d, d, n.birth + 0.05, 0.2, n.p, [stalk], { node: n.id });
+    } else if (rand() < 0.5) budOn(n, r, between(0.13, 0.17) * arm.organScale, 0.76);
   }
 
   function peaCluster(n) {
-    const L = n.size, r = radial(n.f, n.phi, n.out), a = between(0.75, 1.3);
+    const L = n.size, r = radial(n.f, n.phi, n.out), a = between(0.85, 1.3);
     const d0 = normalize(weighted([r, Math.sin(a)], [n.T, Math.cos(a)]));
-    const hint = weighted([UP, 1], [n.out, 0.4]);
-    // Arching rachis with two pairs of leaflets, the basal pair larger.
-    const rachis = addStem('rachis', bend(n.p, d0, L * between(1.5, 1.9), weighted([UP, between(0.1, 0.45)], [n.out, 0.15]), 10),
-      S.radius * 0.3, n.birth, n.birth + 0.043, { bears: [], parent: n.stem.id }, hint);
-    for (const u of [0.27, 0.76]) {
+    const hint = weighted([UP, 0.8], [n.out, 0.7]);
+    // Stout rachis with two close pairs of jade leaflets, the basal pair larger.
+    const rachis = addStem('rachis', bend(n.p, d0, n.r + L * between(1.0, 1.25), weighted([UP, between(0.05, 0.3)], [n.out, 0.15]), 8),
+      stalkRadius, n.birth, n.birth + 0.043, { bears: [], parent: n.stem.id }, hint);
+    const free = n.r / rachis.len;                                 // where the rachis leaves the stem
+    for (const [pair, u] of [lerp(free, 1, 0.3), 0.93].entries()) {
       const g = sampleFrame(rachis, u), upR = perpendicular(g.T, hint), sideR = cross(upR, g.T);
       for (const s of [-1, 1]) {
-        const spread = between(0.61, 1.2), when = n.birth + 0.031 * u;
+        const spread = between(0.8, 1.15) - 0.25 * pair, when = n.birth + 0.031 * u;
         const dir = normalize(weighted([g.T, Math.cos(spread)], [sideR, s * Math.sin(spread)], [upR, 0.25]));
-        const stalk = addStem('petiole', bend(g.p, dir, L * between(...S.petiole), [0, 0, 0], 4),
-          S.radius * 0.22, when, when + 0.026, { bears: [], parent: rachis.id });
-        const size = L * (1.05 - 0.5 * u) * between(0.85, 1.05);
+        const size = L * (1 - 0.14 * pair) * between(0.92, 1.05);
+        const stalk = addStem('petiole', bend(g.p, dir, stalkRadius + size * between(...S.petiole), [0, 0, 0], 4),
+          stalkRadius * 0.85, when, when + 0.026, { bears: [], parent: rachis.id });
         organ('leaf', tipOf(stalk).p, madd(dir, DOWN, 0.12), madd(upR, sideR, -0.2 * s),
-          size, size * between(...S.ratio), when + 0.02, 0.15, n.p, [stalk, rachis], { leaflet: true });
+          size, size * between(...S.ratio), when + 0.02, 0.15, n.p, [stalk, rachis], { leaflet: true, node: n.id, rank: pair });
       }
     }
-    if (rand() < 0.65) {
+    if (rand() < 0.4) {
       const tip = tipOf(rachis);
-      tendril(tip.p, tip.T, L * between(1.3, 2), n.birth + 0.03, { bears: rachis.bears, parent: rachis.id });
+      tendril(tip.p, tip.T, n.birth + 0.03, { bears: rachis.bears, parent: rachis.id });
     }
     if (!n.flowers) return;
-    // Peduncle lifting 1-2 flowers (and often a bud) clear of the foliage.
-    // The stalk nods near its top, so the blossoms float instead of standing on a pin.
-    const r2 = radial(n.f, n.phi + 2.4, n.out, 0.9);
-    const nod = scale(normalize(weighted([n.out, 1], [r2, 0.35], [DOWN, between(0.3, 0.6)])), between(0.5, 0.85));
-    const stalk = addStem('peduncle', bend(n.p, normalize(weighted([r2, 0.6], [n.T, 0.4], [UP, 0.6])), L * between(1.9, 2.8), weighted([UP, 0.5], [n.out, 0.4]), 14, nod),
-      S.radius * 0.36, n.birth, n.birth + 0.05, { bears: [], parent: n.stem.id });
-    const tip = tipOf(stalk), bloom = () => between(0.22, 0.3) * arm.organScale;
-    const face = (dir) => weighted([n.out, 1], [dir, 0.4], [DOWN, 0.15]);
-    let size = bloom();
-    organ('flower', tip.p, face(tip.T), UP, size, size * between(0.8, 1), n.birth + between(0.07, 0.16), 0.2, n.p, [stalk]);
-    const side = sign(), g = sampleFrame(stalk, 0.6);
-    if (rand() < 0.45) {
-      const pedicel = addStem('pedicel', bend(g.p, normalize(weighted([g.T, 0.5], [g.B, side])), L * between(1.2, 1.6), scale(UP, 0.3)),
-        S.radius * 0.26, n.birth + 0.04, n.birth + 0.07, { bears: [], parent: stalk.id });
-      const end = tipOf(pedicel);
-      size = bloom() * 0.9;
-      organ('flower', end.p, face(end.T), UP, size, size * between(0.8, 1), n.birth + between(0.1, 0.18), 0.2, n.p, [pedicel, stalk]);
+    // Short arching peduncle: 2-4 blossoms fanned shoulder to shoulder and 1-2
+    // fat buds at the top, all facing the open air.
+    const r2 = radial(n.f, n.phi + 2.4, n.out, 0.9), count = 2 + Math.floor(rand() * 2.6);
+    const stalk = addStem('peduncle', bend(n.p, normalize(weighted([r2, 0.5], [n.out, 0.6], [n.T, 0.3], [UP, 0.35])), n.r + between(0.11, 0.18) * arm.organScale, weighted([UP, 0.3], [n.out, 0.2]), 10),
+      stalkRadius, n.birth, n.birth + 0.05, { bears: [], parent: n.stem.id });
+    const around = rand() * TAU, g0 = sampleFrame(stalk, 0.5), T = g0.T;
+    const spoke = (phi) => weighted([g0.N, Math.cos(phi)], [g0.B, Math.sin(phi)]);
+    const bears = (pedicel) => [pedicel, stalk];
+    for (let k = 0; k < count; k++) {
+      const u = lerp(1, 0.62, k / Math.max(1, count - 1)), d = spoke(around + TAU * k / count), g = sampleFrame(stalk, u);
+      const size = between(0.25, 0.31) * arm.organScale * (1 - 0.05 * k), when = n.birth + 0.03 + 0.012 * k;
+      const pedicel = addStem('pedicel', bend(g.p, normalize(weighted([d, 1], [T, 0.5])), stalkRadius + size * between(0.2, 0.32), scale(T, 0.4), 4),
+        stalkRadius * 0.88, when, when + 0.03, { bears: [], parent: stalk.id });
+      organ('flower', tipOf(pedicel).p, weighted([n.out, 0.9], [d, 0.65], [DOWN, 0.1]), UP, size, size * between(0.96, 1.08),
+        when + between(0.03, 0.07), 0.2, n.p, bears(pedicel), { node: n.id, rank: k });
     }
-    if (rand() < 0.55) {
-      const pedicel = addStem('pedicel', bend(sampleFrame(stalk, 0.84).p, normalize(weighted([g.B, -side], [n.out, -0.35], [UP, 0.2])), L * between(0.7, 1), scale(UP, 0.2), 4),
-        S.radius * 0.24, n.birth + 0.06, n.birth + 0.09, { bears: [], parent: stalk.id });
-      const end = tipOf(pedicel);
-      organ('bud', end.p, end.T, UP, L * 0.55, L * 0.3, n.birth + 0.12, 0.1, n.p, [pedicel, stalk]);
+    const buds = 1 + Math.floor(rand() * 2);
+    for (let k = 0; k < buds; k++) {
+      const d = spoke(around + TAU * (k + 0.5) / count), size = between(0.13, 0.17) * arm.organScale, when = n.birth + 0.05;
+      const pedicel = addStem('pedicel', bend(sampleFrame(stalk, 0.9).p, normalize(weighted([T, 1], [d, 0.8], [UP, 0.4])), stalkRadius + size * 0.35, scale(UP, 0.2), 4),
+        stalkRadius * 0.82, when, when + 0.03, { bears: [], parent: stalk.id });
+      organ('bud', tipOf(pedicel).p, tipOf(pedicel).T, UP, size, size * between(0.62, 0.7), n.birth + 0.1, 0.1, n.p, bears(pedicel), { node: n.id, rank: k });
     }
   }
 
   function bellCluster(n) {
     const r = radial(n.f, n.phi, n.out);
     leaf(n, r);
-    if (rand() < 0.3) leaf(n, radial(n.f, n.phi + Math.PI, n.out, 0.3), 0.85);
-    if (!n.flowers || (arm.floorY !== null && n.p[1] - arm.floorY < 0.6)) return;
-    // Racemes curve under the increasing weight of the hanging bells.
-    const r2 = radial(n.f, n.phi + 2.4, n.out, 0.9);
-    const raceme = addStem('raceme', bend(n.p, normalize(weighted([r2, 0.7], [n.out, 0.5], [UP, 0.5], [n.T, 0.3])), n.size * between(1.8, 2.6), weighted([DOWN, 1.3], [n.out, 0.4]), 12),
-      S.radius * 0.38, n.birth, n.birth + 0.075, { bears: [], parent: n.stem.id });
-    const count = rand() < 0.25 ? 1 : rand() < 0.55 ? 3 : 2;
-    let side = sign();
+    if (rand() < 0.75) leaf(n, radial(n.f, n.phi + Math.PI, n.out, 0.3), 0.9, 1);
+    if (!n.flowers || (arm.floorY !== null && n.p[1] - arm.floorY < 0.2)) return;
+    // Short stout raceme bowing under 2-4 bells that fan out like a chandelier.
+    const r2 = radial(n.f, n.phi + 2.4, n.out, 0.9), count = 2 + Math.floor(rand() * 2.6), around = rand() * TAU;
+    const raceme = addStem('raceme', bend(n.p, normalize(weighted([r2, 0.5], [n.out, 0.8], [UP, 0.4])), n.r + between(0.1, 0.17) * arm.organScale, weighted([DOWN, 0.7], [n.out, 0.3]), 10),
+      stalkRadius, n.birth, n.birth + 0.06, { bears: [], parent: n.stem.id });
+    const side = normalize(cross(n.out, UP), [1, 0, 0]);
+    const hang = (phi, lean) => normalize(weighted([DOWN, 1], [side, lean * Math.cos(phi)], [n.out, 0.2 + lean * 0.6 * Math.sin(phi)]));
     for (let k = 0; k < count; k++) {
-      const u = count === 1 ? 1 : lerp(0.42, 1, k / (count - 1)), g = sampleFrame(raceme, u);
-      const sway = normalize(cross(g.T, UP), n.out);
-      const dir = normalize(weighted([g.T, 0.4], [sway, side], [DOWN, 0.2]));
-      const when = n.birth + 0.045 * u;
-      const pedicel = addStem('pedicel', bend(g.p, dir, n.size * between(0.45, 0.75), scale(DOWN, 0.9)),
-        S.radius * 0.26, when, when + 0.03, { bears: [], parent: raceme.id });
-      const hang = [between(-0.22, 0.22), -1, between(-0.22, 0.22)];
-      const size = between(0.3, 0.42) * arm.organScale * (1.09 - 0.23 * u);
-      const closed = count > 1 && k === count - 1 && rand() < 0.45;
-      if (closed) organ('bud', tipOf(pedicel).p, hang, n.out, size * 0.62, size * 0.3, n.birth + 0.1 + 0.05 * u, 0.12, n.p, [pedicel, raceme]);
-      else organ('flower', tipOf(pedicel).p, hang, n.out, size, size * between(0.7, 0.9), n.birth + 0.08 + 0.05 * u, 0.22, n.p, [pedicel, raceme]);
-      side *= -1;
+      const u = lerp(1, 0.6, k / Math.max(1, count - 1)), dir = hang(around + TAU * k / count, 0.75);
+      const size = between(0.25, 0.32) * arm.organScale * (1 - 0.05 * k), when = n.birth + 0.03 + 0.012 * k;
+      const pedicel = addStem('pedicel', bend(sampleFrame(raceme, u).p, normalize(madd(dir, UP, 0.75)), stalkRadius + size * between(0.2, 0.34), scale(DOWN, 0.5), 5),
+        stalkRadius * 0.9, when, when + 0.03, { bears: [], parent: raceme.id });
+      organ('flower', tipOf(pedicel).p, dir, n.out, size, size * between(0.9, 1.02), when + 0.05, 0.22, n.p, [pedicel, raceme], { node: n.id, rank: k });
+    }
+    const buds = 1 + Math.floor(rand() * 2);
+    for (let k = 0; k < buds; k++) {
+      const dir = hang(around + TAU * (k + 0.5) / count, 1.1), size = between(0.15, 0.2) * arm.organScale, when = n.birth + 0.045;
+      const pedicel = addStem('pedicel', bend(sampleFrame(raceme, 0.75).p, normalize(madd(dir, n.out, 0.4)), stalkRadius + size * 0.35, scale(DOWN, 0.3), 4),
+        stalkRadius * 0.85, when, when + 0.03, { bears: [], parent: raceme.id });
+      organ('bud', tipOf(pedicel).p, tipOf(pedicel).T, n.out, size, size * between(0.7, 0.78), n.birth + 0.1, 0.12, n.p, [pedicel, raceme], { node: n.id, rank: k });
     }
   }
+  // Blooms are dealt out evenly along the plant rather than by chance, so even
+  // a small sprig gets its share.
+  const flowering = () => { blooms += S.bloom; if (blooms < 1) return false; blooms -= 1; return true; };
   const cluster = { ivy: ivyCluster, pea: peaCluster, bell: bellCluster }[species];
 
   // ---- Dressing and branching ---------------------------------------------
   function dress(stem, order, { fullness = 1, spacing = 1, pendant = false } = {}) {
     const pitch = order === 0 ? 1 : 0.74;
     let index = 0, phi = rand() * TAU, node = between(0.44, 0.86) * S.node[0] * pitch * spacing;
-    const flowerChance = form === 'sprig' ? 0.5 : order === 0 ? 0.15 : 0.25;
-    while (node < stem.len - 0.04) {
+        while (node < stem.len - 0.04) {
       const pos = node / stem.len, f = sampleFrame(stem, pos);
-      const maturity = 0.86 + 0.24 * Math.sin(Math.PI * pos) - 0.2 * pos;
-      const size = between(...S.leaf) * maturity * [1, 0.9, 0.74][order] * fullness * arm.organScale * (pendant ? 1.2 - 0.6 * pos : 1);
+      const maturity = 0.9 + 0.16 * Math.sin(Math.PI * pos) - 0.14 * pos;
+      const size = between(...S.leaf) * maturity * [1, 0.94, 0.86][order] * fullness * arm.organScale * (pendant ? 1.08 - 0.25 * pos : 1);
       phi += S.roll + between(-0.35, 0.35);
       cluster({
-        stem, f, p: f.p, T: f.T, out: arm.outwardDir(f.p), phi, size, pos, order,
-        birth: lerp(stem.birth, stem.finish, pos), flowers: rand() < flowerChance,
+        id: nodes++, stem, f, p: f.p, r: stem.radius * (1 - TAPER * pos ** 1.3), T: f.T, out: arm.outwardDir(f.p), phi, size, pos, order,
+        birth: lerp(stem.birth, stem.finish, pos), flowers: flowering(),
       });
       index++;
       node += between(...S.node) * pitch * spacing * (0.93 + 0.15 * Math.sin(index * 0.75 + rhythm));
@@ -262,15 +284,15 @@ export function grow3d(species = 'ivy', form = 'column', seed = 1) {
       const frac = at / stem.len, birth = lerp(stem.birth, stem.finish, frac) + between(0.015, 0.08);
       const len = between(...B.length) * (1.09 - 0.22 * frac);
       const finish = Math.min(0.94, birth + len * B.pace + 0.035);
-      const shoot = addStem('lateral', lateral(stem, frac, len, side, between(0.5, 0.9)), stem.radius * 0.58, birth, finish, { order: 1, parent: stem.id });
-      dress(shoot, 1);
+      const shoot = addStem('lateral', lateral(stem, frac, len, side, between(0.5, 0.9)), stem.radius * 0.72, birth, finish, { order: 1, parent: stem.id });
+      dress(shoot, 1, { spacing: arm.branching.spacing ?? 1 });
       if (species === 'pea') {
         const tip = tipOf(shoot);
-        tendril(tip.p, tip.T, between(0.18, 0.3) * arm.organScale, finish - 0.025, { parent: shoot.id });
+        tendril(tip.p, tip.T, finish - 0.025, { parent: shoot.id });
       }
       if (B.twigs && index % 3 === 1) {
         const r = between(0.37, 0.7), b = lerp(birth, finish, r) + 0.035;
-        const twig = addStem('twig', lateral(shoot, r, len * between(0.36, 0.53), -side, 0.5), stem.radius * 0.38, b, b + 0.115, { order: 2, parent: shoot.id });
+        const twig = addStem('twig', lateral(shoot, r, len * between(0.36, 0.53), -side, 0.5), stem.radius * 0.62, b, b + 0.115, { order: 2, parent: shoot.id });
         dress(twig, 2);
       }
       index++;
@@ -285,7 +307,7 @@ export function grow3d(species = 'ivy', form = 'column', seed = 1) {
   const axes = {};
   for (const L of arm.leaders) {
     const radius = S.radius * L.weight * arm.stemScale;
-    const stem = addStem('leader', leaderPath(L.controls, radius * 0.6), radius, L.start, L.end + between(-0.05, 0.02), { order: 0 });
+    const stem = addStem('leader', leaderPath(L.controls, radius * 0.8), radius, L.start, L.end + between(-0.05, 0.02), { order: 0, grounded: Boolean(L.grounded) });
     axes[L.id] = stem;
     dress(stem, 0, { spacing: L.spacing });
     branch(stem);
@@ -297,19 +319,18 @@ export function grow3d(species = 'ivy', form = 'column', seed = 1) {
     for (let i = 1; i < parent.pts.length; i++) if (dist(parent.pts[i], F.near) < dist(parent.pts[nearest], F.near)) nearest = i;
     const u = parent.distances[nearest] / parent.len, f = sampleFrame(parent, u);
     const birth = lerp(parent.birth, parent.finish, u) + 0.018;
-    const lead = Math.min(0.12, dist(F.waypoints[0], f.p) * 0.55);
-    const radius = S.radius * arm.stemScale * (F.pendant ? 0.5 : 0.8);
+    const lead = Math.min(0.07, dist(F.waypoints[0], f.p) * 0.55);
+    const radius = S.radius * arm.stemScale * (F.pendant ? 0.66 : 0.8);
     const stem = addStem(F.pendant ? 'pendant' : 'canopy', leaderPath([f.p, madd(f.p, f.T, lead), ...F.waypoints], radius * 0.6),
       radius, birth, Math.max(F.end, birth + 0.1), { order: F.pendant ? 1 : 0, parent: parent.id });
     axes[F.id] = stem;
     dress(stem, F.pendant ? 1 : 0, F);
     if (F.pendant && species === 'ivy') {
       // Pendant tips end in a tiny leaf and a bud.
-      const tip = tipOf(stem), out = arm.outwardDir(tip.p), n = { stem, p: tip.p, T: tip.T, out, size: 0.13, birth: stem.finish + 0.012 };
+      const tip = tipOf(stem), out = arm.outwardDir(tip.p), n = { stem, p: tip.p, T: tip.T, out, id: nodes++, r: stem.radius * (1 - TAPER), size: 0.2, birth: stem.finish + 0.012 };
       const r = perpendicular(tip.T, out);
       leaf(n, r, 1);
-      const stalk = addStem('pedicel', bend(tip.p, normalize(madd(tip.T, r, -0.7)), 0.06, scale(r, -0.3), 4), S.radius * 0.24, stem.finish, stem.finish + 0.03, { bears: [], parent: stem.id });
-      organ('bud', tipOf(stalk).p, tipOf(stalk).T, out, 0.075, 0.04, stem.finish + 0.034, 0.1, tip.p, [stalk]);
+      budOn(n, scale(r, -1), 0.15, 0.76);
     }
   }
 
@@ -322,11 +343,27 @@ export function grow3d(species = 'ivy', form = 'column', seed = 1) {
   const placed = spaceOrgans3d(drafts, { gap: arm.gap, capsules, floorY: arm.floorY, supportDistance: solid ? arm.supportDistance : null });
   const living = pruneOrphans(stems, placed);
 
+  // Nothing may hang in mid-air at any stage: a stalk sprouts only once its
+  // parent has grown past the joint, an organ only once its stalk is there.
+  const byId = new Map(stems.map((s) => [s.id, s]));
+  for (const s of living) {
+    const parent = byId.get(s.parent);
+    if (!parent) continue;
+    let near = 0;
+    for (let i = 1; i < parent.pts.length; i++) if (dist(parent.pts[i], s.pts[0]) < dist(parent.pts[near], s.pts[0])) near = i;
+    const wait = lerp(parent.birth, parent.finish, parent.distances[near] / parent.len) - s.birth;
+    if (wait > 0) { s.birth += wait; s.finish += wait; }
+  }
+  for (const o of placed) {
+    const wait = byId.get(o.stem).finish - o.birth;
+    if (wait > 0) { o.birth += wait; o.finish += wait; }
+  }
+
   // Fit the whole timeline inside growth ∈ [0, 1].
   const last = Math.max(1, ...living.map((s) => s.finish), ...placed.map((o) => o.finish));
   const outStems = living.map((s) => ({ ...s, birth: s.birth / last, finish: s.finish / last }));
   const outOrgans = placed
-    .map(({ anchor, ...o }) => ({ ...o, birth: o.birth / last, finish: o.finish / last }))
+    .map(({ anchor, rank, joint, socket, ...o }) => ({ ...o, birth: o.birth / last, finish: o.finish / last }))
     .sort((a, b) => a.birth - b.birth || a.seed - b.seed);
 
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];

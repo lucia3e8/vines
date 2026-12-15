@@ -204,13 +204,23 @@ export function createVineRig(plan, material) {
     return out;
   }
 
+  // Width, height and depth of what is visible now.
+  function getSize() {
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    for (const name of GROUP_NAMES) {
+      const batch = batches[name], P = batch.mesh.geometry.attributes.position?.array, n = batch.vertices * 3;
+      for (let i = 0; i < n; i++) { const k = i % 3, v = P[i]; if (v < min[k]) min[k] = v; if (v > max[k]) max[k] = v; }
+    }
+    return min[0] <= max[0] ? max.map((v, k) => v - min[k]) : null;
+  }
+
   function dispose() {
     for (const name of GROUP_NAMES) batches[name].dispose();
     group.clear();
   }
 
   update(0);
-  return { group, plan, update, getStats, snapshot, dispose };
+  return { group, plan, update, getStats, getSize, snapshot, dispose };
 }
 
 // Clean polylines for the optional ghost armature: [[ [x, y, z], ... ], ...]

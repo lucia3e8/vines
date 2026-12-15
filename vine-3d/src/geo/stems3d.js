@@ -1,15 +1,17 @@
-// Tapered Bishop-frame swept tubes for every stem of a VinePlan, grown to the
+// Stout Bishop-frame swept tubes for every stem of a VinePlan, grown to the
 // current `growth`: wood hardens (thickens) behind the advancing tip, the
-// apex ends in a pointed living shoot bud, bases are capped, primary leaders
-// are subtly fluted, and sweet pea tendrils coil into 3D corkscrews.
+// apex ends in a pointed living shoot bud, primary leaders are subtly fluted,
+// grounded leaders stand on a flat flared foot, and sweet pea tendrils wind
+// into chunky ceramic scrolls.
 import { BufferGeometry, BufferAttribute } from 'three';
 import { TAU, clamp, smoothstep, bishopFrames, sampleFrame } from '../sim/math3d.js';
 import { MeshBuilder, ring, bridge, capStart, capEnd } from './mesh.js';
 
 const WOODY = new Set(['leader', 'canopy', 'pendant', 'lateral', 'twig']);
 const FLUTED = new Set(['leader', 'canopy']);
-const SEGMENTS = { leader: 9, canopy: 9, pendant: 8, lateral: 8, twig: 6, tendril: 5 };
+const SEGMENTS = { leader: 12, canopy: 12, pendant: 10, lateral: 10, twig: 8, tendril: 8, petiole: 8, rachis: 8, pedicel: 8, peduncle: 8, raceme: 8 };
 export const FLUTE_DEPTH = 0.045;
+const ROOT_FLARE = 0.45;          // a grounded base spreads to 1.45x
 
 export const isTendril = (stem) => stem.kind === 'tendril';
 export function stemProgress(stem, growth) {
@@ -26,9 +28,20 @@ function hardening(stem, d, growth, woody) {
 // Radius of the stem at arc distance d (ignoring the tip cap) at `growth`.
 export function stemRadius(stem, d, growth) {
   const woody = WOODY.has(stem.kind), s = d / stem.len, h = hardening(stem, d, growth, woody);
-  const taper = woody ? 1 - 0.5 * Math.pow(s, 1.3) : 1 - 0.3 * s;
-  const flare = stem.kind === 'leader' ? 1 + 0.3 * Math.exp(-d / 0.1) : 1;
-  return stem.radius * taper * flare * (woody ? 0.42 + 0.58 * h : 0.55 + 0.45 * h);
+  const taper = woody ? 1 - 0.36 * Math.pow(s, 1.3) : 1 - 0.14 * s;
+  const flare = stem.grounded ? 1 + ROOT_FLARE * Math.exp(-((d / 0.11) ** 2)) : 1;
+  return stem.radius * taper * flare * (woody ? 0.46 + 0.54 * h : 0.6 + 0.4 * h);
+}
+
+// Thinnest printable width of a mature stem's shaft (across the flats of its
+// polygonal section and the valleys of its fluting; the pointed shoot apex,
+// which prints as a tip, is not counted).
+export function shaftDiameter(stem) {
+  const flats = Math.cos(Math.PI / SEGMENTS[stem.kind]);
+  if (isTendril(stem)) return 2 * flats * stem.radius * tendrilTaper(1);
+  let least = Infinity;
+  for (let i = 0; i <= 12; i++) least = Math.min(least, stemRadius(stem, stem.len * i / 12, 1));
+  return 2 * flats * least * (FLUTED.has(stem.kind) ? 1 - FLUTE_DEPTH : 1);
 }
 
 const _p = [0, 0, 0], _n = [0, 0, 0], _b = [0, 0, 0];
@@ -46,14 +59,22 @@ function frameAt(stem, d) {
 // Append one stem, grown to `growth`, as a watertight tube. Returns false if
 // the stem is not born yet.
 export function buildStem(b, stem, growth) {
-  if (isTendril(stem)) return buildTendril(b, stem, growth);
+  const first = b.nv, built = isTendril(stem) ? buildTendril(b, stem, growth) : buildShoot(b, stem, growth);
+  // Wood that meets the floor lies flat on it, flush with a build plate.
+  if (built && stem.floorY != null) {
+    for (let o = first * 3 + 1; o < b.nv * 3; o += 3) if (b.pos[o] < stem.floorY) b.pos[o] = stem.floorY;
+  }
+  return built;
+}
+
+function buildShoot(b, stem, growth) {
   const u = stemProgress(stem, growth);
   if (u <= 0) return false;
-  const woody = WOODY.has(stem.kind), fluted = FLUTED.has(stem.kind), segs = SEGMENTS[stem.kind] ?? 6;
+  const woody = WOODY.has(stem.kind), fluted = FLUTED.has(stem.kind), segs = SEGMENTS[stem.kind];
   const grown = u * stem.len, tipRadius = stemRadius(stem, grown, growth);
   // Woody shoots end in a pointed apical bud (longer while still extending);
   // stalks that carry an organ end in a short rounded cap inside its base.
-  const tipLength = Math.min(0.7 * grown, tipRadius * (woody ? (u < 1 ? 6.5 : 4.5) : 1.6));
+  const tipLength = Math.min(0.7 * grown, tipRadius * (woody ? (u < 1 ? 4.6 : 3.4) : 1));
   const bodyEnd = grown - tipLength, tipRings = woody ? 4 : 2;
   const addRing = (c, N, B, d, k) => {
     const r = stemRadius(stem, d, growth) * k;
@@ -63,6 +84,8 @@ export function buildStem(b, stem, growth) {
   };
   const pole = b.vertex(stem.pts[0][0], stem.pts[0][1], stem.pts[0][2]);
   let previous = addRing(stem.pts[0], stem.normals[0], stem.binormals[0], 0, 1);
+  // Grounded leaders rise straight up, so their base ring is made a flat foot.
+  if (stem.grounded) for (let j = 0; j < segs; j++) b.pos[(previous + j) * 3 + 1] = stem.pts[0][1];
   capStart(b, pole, previous, segs);
   const D = stem.distances, slack = 0.25 * (D[1] - D[0]);
   for (let i = 1; i < D.length && D[i] < bodyEnd - slack; i++) {
@@ -87,16 +110,16 @@ export function buildStem(b, stem, growth) {
 }
 
 // Centerline of a tendril at progress u: it reaches out nearly straight along
-// its axis curve, then winds into a helix whose coil count and radius follow
+// its short axis, then winds into a scroll whose coil count and radius follow
 // coilFactor = smoothstep(0.22, 1, u). Coiling also draws the tip back in,
 // as a real tendril shortens while it winds. Coils tighten toward the tip.
 export function tendrilCenterline(stem, u) {
   const c = stem.coil, coil = smoothstep(0.22, 1.0, u);
-  const n = 14 + Math.ceil(c.turns * coil * 14), pts = [];
+  const n = 12 + Math.ceil(c.turns * coil * 16), pts = [];
   for (let k = 0; k <= n; k++) {
     const a = (k / n) * u, q = clamp((a - c.start) / (1 - c.start));
     const f = sampleFrame(stem, a < c.start ? a : c.start + (a - c.start) * (1 - 0.4 * coil));
-    const radius = c.radius * coil * smoothstep(0, 0.18, q) * (1 - 0.45 * q) * (1 + 0.18 * Math.sin(TAU * (1.3 * q + c.wobble)));
+    const radius = c.radius * coil * smoothstep(0, 0.18, q) * (1 - 0.5 * q);
     const angle = c.hand * TAU * c.turns * coil * q + TAU * c.wobble;
     const x = Math.cos(angle) * radius, y = Math.sin(angle) * radius;
     pts.push([f.p[0] + f.N[0] * x + f.B[0] * y, f.p[1] + f.N[1] * x + f.B[1] * y, f.p[2] + f.N[2] * x + f.B[2] * y]);
@@ -104,16 +127,18 @@ export function tendrilCenterline(stem, u) {
   return pts;
 }
 
-export function buildTendril(b, stem, growth) {
+export const tendrilTaper = (s) => 1 - 0.28 * s;
+
+function buildTendril(b, stem, growth) {
   const u = stemProgress(stem, growth);
   if (u <= 0) return false;
   const pts = tendrilCenterline(stem, u), n = pts.length - 1, segs = SEGMENTS.tendril;
   const frames = bishopFrames(pts, stem.normals[0]);
-  const thick = stem.radius * (0.6 + 0.4 * smoothstep(0, 0.5, u));
+  const thick = stem.radius * (0.7 + 0.3 * smoothstep(0, 0.5, u));
   const pole = b.vertex(pts[0][0], pts[0][1], pts[0][2]);
   let previous = -1;
   for (let k = 0; k < n; k++) {
-    const s = k / n, r = thick * (1 - 0.72 * s) * (k === n - 1 ? 0.6 : 1);
+    const r = thick * tendrilTaper(k / n) * (k === n - 1 ? 0.72 : 1);
     const current = ring(b, pts[k], frames.normals[k], frames.binormals[k], segs, r);
     if (previous < 0) capStart(b, pole, current, segs); else bridge(b, previous, current, segs);
     previous = current;

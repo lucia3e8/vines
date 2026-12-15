@@ -5,29 +5,30 @@ import { formNames } from './sim/armatures.js';
 import { outlines, smoothOutline } from './geo/contours.js';
 import { createStudio, moodNames } from './viewer/scene.js';
 import { exportModel, FORMATS } from './viewer/exporters.js';
+import { PRINT_HEIGHT_MM } from './geo/serialize.js';
 
 const studies = {
   ivy: {
     name: 'Common ivy', latin: 'Hedera helix', figure: '01',
-    note: 'Five-lobed palmate leaves with deep sinuses. A raised vein runs from the stalk to each lobe tip and the blade pillows gently between them. Woody leaders taper as they climb, and small round umbels of buds stand clear of the older foliage.',
+    note: 'Fleshy five-lobed leaves overlap along stout stems, each with a sunken channel over every vein, a keeled underside and a rounded rim. About half the nodes carry an umbel: a tight dome of nine to thirteen five-faceted berries set shoulder to shoulder.',
   },
   pea: {
     name: 'Sweet pea', latin: 'Lathyrus odoratus', figure: '02',
-    note: 'Each compound leaf carries two pairs of oval leaflets, creased along the midrib, and ends in a tendril that reaches out straight before it coils into a helix. The papilionaceous blossoms lift a pleated banner above two cupped wings and a boat-shaped keel.',
+    note: 'Thick banners, plump wings and a solid keel crowd together in clusters of two to four blossoms with a fat bud or two. The paired leaflets are as full as a jade plant’s, and the tendrils wind into short ceramic scrolls that stay close to the shoot.',
   },
   bell: {
     name: 'Cathedral bells', latin: 'Cobaea scandens', figure: '03',
-    note: 'Fluted bells hang under arching shoots, each with five pleats, a scalloped rim and a ruffled calyx collar, and the style and stamens curve out of the shadowed throat. The serrated leaves keep a deep groove along the midrib.',
+    note: 'Thick-walled bells hang in short clusters, carved with five deep flutes and finished with a rolled, scalloped lip. A star of five fleshy sepals caps each one, and a stout five-lobed crown sits in the shadowed throat. The serrated leaves are plump and deeply grooved.',
   },
 };
 const formLabels = { column: 'Column', arch: 'Arch', sprig: 'Sprig' };
 const method = [
   ['One color', 'Stems, leaves, tendrils and flowers all share a single matte material. There are no textures and no painted veins, so every detail you can read comes from the silhouette, the relief and the shadows it casts.'],
   ['Bishop frames', 'Each stem is a smooth curve resampled by arc length. A reference frame is carried along it by parallel transport, turning only as much as the curve does, so the swept tubes never twist and each leaf leaves its node at a steady angle.'],
-  ['Reserved space', 'Before anything grows, each leaf and flower claims an oriented box the size of its mature form. Boxes are tested against each other and against the main stems. A crowded organ first turns on its stalk, then shrinks, and only then stays dormant, which is why nothing pops in or out during growth.'],
-  ['Unfolding', 'Leaves are born conduplicate, folded face to face along the midrib, and open in fold angle, arch and breadth as they age. Tendrils extend before they coil, bells peel back their rim lobes, and the pea banner lifts and reflexes.'],
-  ['Solid shells', 'Every organ is a closed shell with an upper and a lower surface joined at the margin, thicker at the stalk and midrib and thin at the edge. Stems are capped at both ends, so each part is a watertight solid.'],
-  ['Export', 'The GLB, STL and OBJ buttons save exactly the growth stage on the plate. GLB keeps the named groups and the single material, STL is ready for a slicer, and OBJ opens almost anywhere.'],
+  ['Close packing', 'Before anything grows, each leaf and flower reserves the compact inner core of its mature form. Cores never overlap, but rims and petals may touch and lean on each other, so the clusters hold together in print. A crowded organ first turns on its stalk, then shrinks, and only then stays dormant, which is why nothing pops in or out during growth.'],
+  ['Unfolding', 'Leaves are born folded along the midrib and open in fold angle, arch and breadth as they age. Tendrils extend before they wind, bells peel back their lips, and the pea banner lifts and reflexes.'],
+  ['Succulent shells', 'Every organ is a closed solid with a gently cupped upper face, a deep keeled belly and a rounded rim that never thins to a knife edge. Stems are capped at both ends, and the leaders of the column and arch stand on flat flared feet.'],
+  ['Print and export', 'The buttons save exactly the growth stage on the plate. STL is scaled to 120 mm tall in millimeters and stands upright with Z up, its feet flat on the bed, ready for Bambu Studio, PrusaSlicer or Cura. GLB stays Y-up and keeps the named groups and the single material, and OBJ opens almost anywhere.'],
 ];
 
 const DEFAULTS = { species: 'ivy', form: 'arch', mood: 'alabaster', growth: 100, seed: 7, support: false, turntable: false, speed: 1 };
@@ -97,6 +98,18 @@ function updateReadout() {
   $('statTriangles').textContent = count.format(stats.triangles);
 }
 
+// Physical size of the STL at this growth stage. Measuring walks every vertex,
+// so it waits until the slider or playback settles.
+let printTimer = 0;
+function updatePrintNote() {
+  clearTimeout(printTimer);
+  printTimer = setTimeout(() => {
+    if (animation) { updatePrintNote(); return; }
+    const size = studio?.getSize(), mm = (v) => Math.round(v / size[1] * PRINT_HEIGHT_MM);
+    $('printNote').textContent = `${size ? size.map(mm).join(' × ') : PRINT_HEIGHT_MM} mm · Z-up watertight STL`;
+  }, 150);
+}
+
 function setPlayButton() {
   const playing = Boolean(animation);
   const text = playing ? 'Pause growth' : state.growth >= 100 ? 'Replay growth' : 'Play growth';
@@ -113,6 +126,7 @@ function syncGrowth() {
   $('ageOut').textContent = display + '%';
   studio?.setGrowth(state.growth / 100);
   updateReadout();
+  updatePrintNote();
 }
 
 function syncStudy() {
@@ -161,7 +175,7 @@ function setState(patch = {}) {
     studio.setSupportVisible(state.support);
     studio.setTurntable(state.turntable);
   }
-  if (regrow || moodChanged) $('exportNote').textContent = 'Saves the growth stage on the plate.';
+  if (regrow || moodChanged || growthChanged) $('exportNote').textContent = '';
   syncStudy();
   if (growthChanged || regrow) syncGrowth();
   setPlayButton();
@@ -181,6 +195,7 @@ function stop() {
 function play() {
   if (animation) { stop(); return; }
   if (state.growth >= 100) state.growth = 0;
+  $('exportNote').textContent = '';
   let last = performance.now();
   const advance = (now) => {
     state.growth = clampPct(state.growth + (now - last) / DURATION * 100 * state.speed);
@@ -218,17 +233,18 @@ $('exports').addEventListener('click', (event) => {
   const button = event.target.closest('[data-format]');
   if (!button || !studio) return;
   const format = button.dataset.format;
-  let message;
+  let message, brief;
   try {
     const result = exportModel(studio, format, state);
     message = result
       ? `Saved ${result.filename} (${FORMATS[format].label}, ${count.format(result.triangles)} triangles, ${(result.bytes / 1048576).toFixed(1)} MB).`
       : 'Nothing has grown yet. Move the growth stage forward first.';
+    if (result) brief = `Saved .${format} · ${(result.bytes / 1048576).toFixed(1)} MB`;
   } catch (error) {
     console.error(error);
     message = `The ${format.toUpperCase()} export failed. Please try again.`;
   }
-  $('exportNote').textContent = message;
+  $('exportNote').textContent = brief ?? message;
   $('status').textContent = message;
 });
 

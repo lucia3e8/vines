@@ -18,14 +18,14 @@ export const MOODS = {
   alabaster: {
     // Crisp ivory on quiet limestone: a low fill lets the raking key and the
     // rear rim carve every lobe and vein ridge out of the paler backdrop.
-    vine: '#f2eee6', roughness: 0.85, backdrop: '#e5e0d4', env: 0.24, exposure: 1.08,
-    key: ['#fff3e2', 3.3], sky: '#f1ede4', bounce: '#a39b8b', fill: 0.32, rim: ['#f4f6ff', 1.6],
+    vine: '#f2eee6', roughness: 0.85, backdrop: '#e5e0d4', env: 0.13, exposure: 1.08,
+    key: ['#fff3e2', 3.1], sky: '#f1ede4', bounce: '#8d8474', fill: 0.2, rim: ['#f4f6ff', 1.2],
     floor: 0.24, guide: ['#6a7163', 0.34],
   },
   chiaroscuro: {
     // Key held ~13% under clipping so white pleats keep their tonal steps.
-    vine: '#efede7', roughness: 0.82, backdrop: '#141817', env: 0.28, exposure: 1,
-    key: ['#fff6ea', 2.0], sky: '#4c5a56', bounce: '#0d1110', fill: 0.3, rim: ['#dbe8e4', 1.3],
+    vine: '#efede7', roughness: 0.82, backdrop: '#141817', env: 0.16, exposure: 1,
+    key: ['#fff6ea', 2.2], sky: '#4c5a56', bounce: '#0d1110', fill: 0.3, rim: ['#dbe8e4', 1.3],
     floor: 0.3, guide: ['#c6d5b1', 0.26],
   },
   charcoal: {
@@ -40,7 +40,7 @@ const UP = new Vector3(0, 1, 0);
 const KEY_DIR = new Vector3(-0.56, 0.76, 0.6).normalize();     // upper front-left, raking
 const RIM_DIR = new Vector3(0.72, 0.34, -0.74).normalize();    // low rear-right, grazing
 const SHADOW_MAP = 2048;
-const FIT = 1.22;                                              // margin on the fitted bounds box (1 = corners just inside the plate)
+const FIT = 1.06;                                              // margin on the fitted bounds box (1 = corners just inside the plate)
 const LIFT = 0.018;                                            // share of the plate height the vine rides above centre, airing the bottom edge
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
@@ -300,6 +300,7 @@ export function createStudio(container) {
 
   // The visible growth stage as world-space mesh parts for the exporters.
   const snapshot = () => (rig ? rig.snapshot() : []);
+  const getSize = () => (rig ? rig.getSize() : null);
   // Linear base colour + roughness of the single material (glTF convention).
   const getMaterial = () => ({ color: [material.color.r, material.color.g, material.color.b, 1], roughness: material.roughness });
   // A PNG data URL of the plate exactly as lit.
@@ -328,6 +329,6 @@ export function createStudio(container) {
 
   return {
     canvas, setVine, setGrowth, setMood, setSupportVisible, setTurntable, resetCamera, setCamera,
-    getStats, getMaterial, snapshot, capture, resize, dispose,
+    getStats, getSize, getMaterial, snapshot, capture, resize, dispose,
   };
 }

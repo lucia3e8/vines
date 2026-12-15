@@ -2,6 +2,34 @@
 //   parts = [{ name, positions: Float32Array, normals: Float32Array, indices: Uint32Array }]
 // toOBJ -> string, toSTL / toGLB -> Uint8Array.
 
+export const PRINT_HEIGHT_MM = 120;
+
+export function partsExtent(parts) {
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (const { positions: P } of parts) {
+    for (let i = 0; i < P.length; i++) { const k = i % 3, v = P[i]; if (v < min[k]) min[k] = v; if (v > max[k]) max[k] = v; }
+  }
+  return { min, max, size: max.map((v, k) => v - min[k]) };
+}
+
+// Parts scaled uniformly to `height` units tall, centered over the origin and
+// standing on y = 0. With up = 'z' the model is also turned a quarter about X,
+// into the Z-up convention of slicer beds (so it stands on z = 0).
+export function scaledParts(parts, height, up = 'y') {
+  if (!parts.length) return parts;
+  const { min, max, size } = partsExtent(parts), k = height / size[1];
+  const cx = (min[0] + max[0]) / 2, cz = (min[2] + max[2]) / 2, turn = up === 'z';
+  return parts.map((part) => {
+    const P = part.positions, positions = new Float32Array(P.length), N = part.normals, normals = new Float32Array(N);
+    for (let i = 0; i < P.length; i += 3) {
+      const x = (P[i] - cx) * k, y = (P[i + 1] - min[1]) * k, z = (P[i + 2] - cz) * k;
+      positions[i] = x; positions[i + 1] = turn ? -z : y; positions[i + 2] = turn ? y : z;
+      if (turn) { normals[i + 1] = -N[i + 2]; normals[i + 2] = N[i + 1]; }
+    }
+    return { ...part, positions, normals };
+  });
+}
+
 export function toOBJ(parts, title = 'Underleaf 3D vine') {
   const out = [`# ${title}`, '# single-material sculptural model, Y-up'];
   const n = (x) => (Math.abs(x) < 5e-7 ? '0' : x.toFixed(6).replace(/\.?0+$/, ''));

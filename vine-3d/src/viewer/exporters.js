@@ -1,5 +1,6 @@
-// Browser downloads of the growth stage currently on the plate.
-import { toGLB, toSTL, toOBJ } from '../geo/serialize.js';
+// Browser downloads of the growth stage currently on the plate. STL carries
+// physical millimeters, Z-up and standing on z = 0 as slicers expect; GLB and OBJ keep sculptural units.
+import { toGLB, toSTL, toOBJ, scaledParts, PRINT_HEIGHT_MM } from '../geo/serialize.js';
 
 export const FORMATS = {
   glb: { label: 'glTF binary', mime: 'model/gltf-binary' },
@@ -20,7 +21,7 @@ export function exportModel(studio, format, state) {
   const { species, form, seed } = state, pct = Math.round(state.growth);
   const title = `Underleaf 3D ${species} ${form} seed ${seed} growth ${pct}%`;
   const data = format === 'glb' ? toGLB(parts, { name: `Vine_${species}_${form}_${seed}`, ...studio.getMaterial() })
-    : format === 'stl' ? toSTL(parts, title)
+    : format === 'stl' ? toSTL(scaledParts(parts, PRINT_HEIGHT_MM, 'z'), `${title} ${PRINT_HEIGHT_MM} mm`)
       : toOBJ(parts, title);
   const blob = new Blob([data], { type: FORMATS[format].mime });
   const filename = exportFilename(state, format);

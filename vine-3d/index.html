@@ -30,12 +30,12 @@
     <symbol id="i-sprig" viewBox="0 0 24 24"><path d="M5 20C9 15 13 12 19 5M10 14.5c-3-.5-4-2.500-3.5-5 2.5.5 4 2 3.5 5Zm4.5-4c.5-3 2.5-4 5-3.5-.5 2.5-2 4-5 3.5Z"/></symbol>
   </defs></svg>
   <header class="masthead">
-    <div class="header-inner"><a href="./" class="brand" aria-label="Underleaf 3D home"><img src="/mark.svg" alt="" width="32" height="32">Underleaf<span class="tag">3D</span></a>
+    <div class="header-inner"><a href="./" class="brand" aria-label="Underleaf 3D home"><img src="/mark.svg" alt="" width="32" height="32">Underleaf<span class="tag">3D · rev2</span></a>
     <nav aria-label="Primary"><a class="current" href="#studies">Fieldbook</a><button id="methodButton">Method <svg><use href="#i-slant"/></svg></button></nav></div>
   </header>
   <main class="content" id="studies">
     <div class="intro">
-      <div><h1>Vine <em>forms</em></h1><p>A sculptural fieldbook of climbing plants, grown in a single color.</p></div>
+      <div><h1>Vine <em>forms</em></h1><p>A sculptural fieldbook of climbing plants, grown plump, close and printable in a single color.</p></div>
     </div>
     <div class="workbench">
       <section class="viewer" aria-label="Specimen viewer">
@@ -86,10 +86,11 @@
         <div class="setting-group"><h3>Export 3D model</h3>
           <div class="exports" id="exports">
             <button class="chip" data-format="glb" title="glTF binary for the web, Blender and viewers"><svg><use href="#i-save"/></svg>.GLB</button>
-            <button class="chip" data-format="stl" title="Binary STL for 3D printing"><svg><use href="#i-save"/></svg>.STL</button>
+            <button class="chip" data-format="stl" title="Binary STL in millimeters, Z-up for slicers"><svg><use href="#i-save"/></svg>.STL</button>
             <button class="chip" data-format="obj" title="Wavefront OBJ for mesh interchange"><svg><use href="#i-save"/></svg>.OBJ</button>
           </div>
-          <p class="export-note" id="exportNote">Saves the growth stage on the plate.</p>
+          <p class="print-note" id="printNote">120 mm · Z-up watertight STL</p>
+          <p class="export-note" id="exportNote"></p>
         </div>
         <dl class="readout" aria-label="Mesh readout">
           <div><dt>Stems</dt><dd id="statStems">0</dd></div>

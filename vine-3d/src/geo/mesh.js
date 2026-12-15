@@ -1,7 +1,8 @@
 // Shared mesh plumbing for the geometry engine: a growable welded triangle
-// buffer, closed thin-shell construction from a mid-surface sheet, and swept
-// ring primitives. Everything here is index-welded (no seams, no UVs), so the
-// resulting solids are watertight manifolds with smooth outward normals.
+// buffer, plump closed-shell construction from a mid-surface sheet (with a
+// rounded, never knife-edged rim), and swept solids. Everything here is
+// index-welded (no seams, no UVs), so the resulting solids are watertight
+// manifolds with smooth outward normals.
 import { TAU, normalize, cross, perpendicular, sub } from '../sim/math3d.js';
 
 export const meshDiagnostics = { degenerateNormals: 0 };
@@ -109,16 +110,39 @@ export function spindle(b, segs, rings, at, radius, hint = [0, 0, 1]) {
   capEnd(b, previous, end, segs);
 }
 
-// ---- Thin solid shells --------------------------------------------------------
+// Solid succulent petal swept along at(s): flat-to-cupped upper face, rounded
+// shoulders and a deep underside drawn down to a keel. `up` hints the upper
+// side; half / top / bot give the half-width and the two depths along s.
+export function fleshy(b, segs, rings, at, up, half, top, bot) {
+  const first = at(0), start = b.vertex(first[0], first[1], first[2]);
+  let previous = -1;
+  for (let i = 1; i <= rings; i++) {
+    const s = i / (rings + 1), c = at(s), T = normalize(sub(at(Math.min(1, s + 0.03)), at(Math.max(0, s - 0.03))), [1, 0, 0]);
+    const U = perpendicular(T, up), R = cross(U, T), w = half(s), t = top(s), d = bot(s), current = b.nv;
+    for (let j = 0; j < segs; j++) {
+      const th = TAU * j / segs, cs = Math.cos(th), sn = Math.sin(th);
+      const y = Math.sign(cs) * Math.pow(Math.abs(cs), 0.8) * w;
+      const z = sn >= 0 ? t * Math.pow(sn, 0.6) : -d * Math.pow(-sn, 1.2);
+      b.vertex(c[0] + R[0] * y + U[0] * z, c[1] + R[1] * y + U[1] * z, c[2] + R[2] * y + U[2] * z);
+    }
+    if (previous < 0) capStart(b, start, current, segs); else bridge(b, previous, current, segs);
+    previous = current;
+  }
+  const last = at(1);
+  capEnd(b, previous, b.vertex(last[0], last[1], last[2]), segs);
+}
+
+// ---- Plump solid shells -------------------------------------------------------
 // A sheet is a mid-surface: vertices arranged in rows (a row is either a
 // single pole vertex or a full row; rows of a closed sheet wrap around).
 // Margin vertices are flagged `boundary`; `top` / `bot` are the offsets of the
-// upper and lower skins along the sheet normal.
+// upper and lower skins along the sheet normal, at the margin as well. `key`
+// names a fixed topology so its triangulation is worked out only once.
 export class Sheet {
-  constructor() { this.P = []; this.boundary = []; this.top = []; this.bot = []; this.rows = []; this.n = 0; this.closed = false; }
-  reset(closed = false) {
+  constructor() { this.P = []; this.boundary = []; this.top = []; this.bot = []; this.rows = []; this.n = 0; this.closed = false; this.key = null; }
+  reset(closed = false, key = null) {
     this.P.length = this.boundary.length = this.top.length = this.bot.length = this.rows.length = 0;
-    this.n = 0; this.closed = closed;
+    this.n = 0; this.closed = closed; this.key = key;
     return this;
   }
   add(x, y, z, boundary = 0, top = 0, bot = 0) {
@@ -135,8 +159,7 @@ export class Sheet {
 
 // Purely combinatorial triangulation (so topology never depends on the pose).
 // Diagonals mirror about the row middle and are flipped where a triangle
-// would otherwise have three margin vertices — that keeps the two skins from
-// sharing an interior edge, i.e. the stitched shell stays 2-manifold.
+// would otherwise have three margin vertices, so no cell lies flat in the rim.
 export function sheetTriangles(sheet, flip = false) {
   const out = [], bd = sheet.boundary, rows = sheet.rows, closed = sheet.closed;
   const push = flip ? (a, b, c) => out.push(a, c, b) : (a, b, c) => out.push(a, b, c);
@@ -161,11 +184,37 @@ export function sheetTriangles(sheet, flip = false) {
   return out;
 }
 
+// Triangles of the sheet plus its perimeter: directed margin edges (as used by
+// the upper skin) and each margin vertex's neighbours along them.
+const topologies = new Map();
+function topology(sheet, flip) {
+  const key = sheet.key && `${sheet.key}|${flip ? 1 : 0}`;
+  const known = key && topologies.get(key);
+  if (known) return known;
+  const tris = sheetTriangles(sheet, flip), n = sheet.n, used = new Set(), edges = [];
+  for (let t = 0; t < tris.length; t += 3) for (let e = 0; e < 3; e++) used.add(tris[t + e] * n + tris[t + (e + 1) % 3]);
+  const slot = new Int32Array(n).fill(-1), next = new Int32Array(n), prev = new Int32Array(n), rim = [];
+  for (const code of used) {
+    const a = Math.floor(code / n), c = code % n;
+    if (used.has(c * n + a)) continue;
+    edges.push(a, c);
+    next[a] = c; prev[c] = a;
+    slot[a] = rim.length;
+    rim.push(a);
+  }
+  const made = { tris, edges, slot, next, prev, rim };
+  if (key) topologies.set(key, made);
+  return made;
+}
+
 // Inflate a sheet into a closed solid: an upper skin (+normal * top), a lower
-// skin (-normal * bot), stitched along shared knife-edge margin vertices.
+// skin (-normal * bot) and, along the margin, `rings` strips of vertices
+// rolled around a half-ellipse from one skin to the other. The rim keeps the
+// full margin thickness and bulges outward in the surface by `bevel` times
+// half that thickness (1 = semicircular). Vertices: upper, lower, rim.
 let _normals = new Float64Array(3 * 1024);
-export function shell(b, sheet, flip = false) {
-  const tris = sheetTriangles(sheet, flip), P = sheet.P, n = sheet.n;
+export function shell(b, sheet, flip = false, { rings = 2, bevel = 1 } = {}) {
+  const { tris, edges, slot, next, prev, rim } = topology(sheet, flip), P = sheet.P, n = sheet.n;
   if (_normals.length < n * 3) _normals = new Float64Array(n * 3 * 2);
   const N = _normals;
   N.fill(0, 0, n * 3);
@@ -178,21 +227,40 @@ export function shell(b, sheet, flip = false) {
     N[c] += x; N[c + 1] += y; N[c + 2] += z;
     N[d] += x; N[d + 1] += y; N[d + 2] += z;
   }
-  const top = b.nv, lower = new Array(n);
+  const upper = b.nv, lower = upper + n, around = lower + n, R = rim.length;
   for (let i = 0; i < n; i++) {
-    const o = i * 3, l = Math.hypot(N[o], N[o + 1], N[o + 2]) || 1;
+    const o = i * 3, l = Math.hypot(N[o], N[o + 1], N[o + 2]) || 1, k = sheet.top[i];
     N[o] /= l; N[o + 1] /= l; N[o + 2] /= l;
-    const k = sheet.boundary[i] ? 0 : sheet.top[i];
     b.vertex(P[o] + N[o] * k, P[o + 1] + N[o + 1] * k, P[o + 2] + N[o + 2] * k);
   }
   for (let i = 0; i < n; i++) {
-    if (sheet.boundary[i]) { lower[i] = top + i; continue; }
     const o = i * 3, k = sheet.bot[i];
-    lower[i] = b.vertex(P[o] - N[o] * k, P[o + 1] - N[o + 1] * k, P[o + 2] - N[o + 2] * k);
+    b.vertex(P[o] - N[o] * k, P[o + 1] - N[o + 1] * k, P[o + 2] - N[o + 2] * k);
+  }
+  for (let m = 1; m <= rings; m++) {
+    const turn = Math.PI * (0.5 - m / (rings + 1)), cs = Math.cos(turn), sn = Math.sin(turn);
+    for (const i of rim) {
+      const o = i * 3, p = prev[i] * 3, q = next[i] * 3;
+      // Outward in the surface: (direction of travel) x (normal).
+      const tx = P[q] - P[p], ty = P[q + 1] - P[p + 1], tz = P[q + 2] - P[p + 2];
+      let x = ty * N[o + 2] - tz * N[o + 1], y = tz * N[o] - tx * N[o + 2], z = tx * N[o + 1] - ty * N[o];
+      const l = Math.hypot(x, y, z) || 1, half = (sheet.top[i] + sheet.bot[i]) / 2;
+      const out = bevel * half * cs / l, h = (sheet.top[i] - sheet.bot[i]) / 2 + half * sn;
+      b.vertex(P[o] + x * out + N[o] * h, P[o + 1] + y * out + N[o + 1] * h, P[o + 2] + z * out + N[o + 2] * h);
+    }
   }
   for (let t = 0; t < tris.length; t += 3) {
-    b.tri(top + tris[t], top + tris[t + 1], top + tris[t + 2]);
-    b.tri(lower[tris[t + 2]], lower[tris[t + 1]], lower[tris[t]]);
+    b.tri(upper + tris[t], upper + tris[t + 1], upper + tris[t + 2]);
+    b.tri(lower + tris[t + 2], lower + tris[t + 1], lower + tris[t]);
+  }
+  for (let e = 0; e < edges.length; e += 2) {
+    const i = edges[e], j = edges[e + 1], si = slot[i], sj = slot[j];
+    let a = upper + i, c = upper + j;
+    for (let m = 0; m <= rings; m++) {
+      const a1 = m < rings ? around + m * R + si : lower + i, c1 = m < rings ? around + m * R + sj : lower + j;
+      b.tri(c, a, a1); b.tri(c, a1, c1);
+      a = a1; c = c1;
+    }
   }
 }
 
