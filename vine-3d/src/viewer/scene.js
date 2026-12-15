@@ -1,0 +1,333 @@
+// Monochrome sculpture studio: one matte material, a raking key light with a
+// shadow frustum fitted to the vine, a soft hemisphere fill, a grazing rim
+// light and a faint softbox environment.
+//
+//   const studio = createStudio(container);
+//   studio.setVine(grow3d('ivy', 'arch', 7), 1);
+import {
+  ACESFilmicToneMapping, BufferGeometry, CircleGeometry, Color, DirectionalLight, Float32BufferAttribute,
+  HemisphereLight, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshStandardMaterial, PCFSoftShadowMap,
+  PMREMGenerator, PerspectiveCamera, Scene, ShadowMaterial, SRGBColorSpace, Vector3, WebGLRenderer,
+} from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createVineRig, buildSupportLines } from '../geo/buildVine.js';
+
+// Strictly one vine colour per mood; everything else is light and backdrop.
+export const MOODS = {
+  alabaster: {
+    // Crisp ivory on quiet limestone: a low fill lets the raking key and the
+    // rear rim carve every lobe and vein ridge out of the paler backdrop.
+    vine: '#f2eee6', roughness: 0.85, backdrop: '#e5e0d4', env: 0.24, exposure: 1.08,
+    key: ['#fff3e2', 3.3], sky: '#f1ede4', bounce: '#a39b8b', fill: 0.32, rim: ['#f4f6ff', 1.6],
+    floor: 0.24, guide: ['#6a7163', 0.34],
+  },
+  chiaroscuro: {
+    // Key held ~13% under clipping so white pleats keep their tonal steps.
+    vine: '#efede7', roughness: 0.82, backdrop: '#141817', env: 0.28, exposure: 1,
+    key: ['#fff6ea', 2.0], sky: '#4c5a56', bounce: '#0d1110', fill: 0.3, rim: ['#dbe8e4', 1.3],
+    floor: 0.3, guide: ['#c6d5b1', 0.26],
+  },
+  charcoal: {
+    vine: '#353937', roughness: 0.87, backdrop: '#f6f5ef', env: 0.36, exposure: 1,
+    key: ['#ffffff', 4.4], sky: '#f6f5ef', bounce: '#a9aaa2', fill: 0.95, rim: ['#ffffff', 2.6],
+    floor: 0.16, guide: ['#3c423f', 0.3],
+  },
+};
+export const moodNames = Object.keys(MOODS);
+
+const UP = new Vector3(0, 1, 0);
+const KEY_DIR = new Vector3(-0.56, 0.76, 0.6).normalize();     // upper front-left, raking
+const RIM_DIR = new Vector3(0.72, 0.34, -0.74).normalize();    // low rear-right, grazing
+const SHADOW_MAP = 2048;
+const FIT = 1.22;                                              // margin on the fitted bounds box (1 = corners just inside the plate)
+const LIFT = 0.018;                                            // share of the plate height the vine rides above centre, airing the bottom edge
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+
+export function createStudio(container) {
+  const renderer = new WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputColorSpace = SRGBColorSpace;
+  renderer.toneMapping = ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;                       // refreshed only when the vine changes
+  const canvas = renderer.domElement;
+  canvas.style.cssText = 'display:block;width:100%;height:100%;outline:none';
+  canvas.setAttribute('role', 'img');
+  container.append(canvas);
+
+  const scene = new Scene();
+  const camera = new PerspectiveCamera(32, 1, 0.05, 80);
+  camera.position.set(0.7, 1.75, 6.8);
+
+  const pmrem = new PMREMGenerator(renderer);
+  const room = new RoomEnvironment();
+  const softbox = pmrem.fromScene(room, 0.04);
+  room.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+  pmrem.dispose();
+
+  // The one and only vine material.
+  const material = new MeshStandardMaterial({ color: MOODS.alabaster.vine, roughness: 0.85, metalness: 0, envMap: softbox.texture, envMapIntensity: 0.32 });
+
+  const key = new DirectionalLight('#ffffff', 3);
+  key.castShadow = true;
+  key.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
+  const fill = new HemisphereLight('#ffffff', '#b3ab9b', 0.55);
+  const rim = new DirectionalLight('#ffffff', 1);
+  scene.add(key, key.target, fill, rim, rim.target);
+
+  const floor = new Mesh(new CircleGeometry(14, 48), new ShadowMaterial({ opacity: 0.2 }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  floor.visible = false;
+  scene.add(floor);
+
+  const guide = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ transparent: true, opacity: 0.3, depthWrite: false }));
+  guide.name = 'Support';
+  guide.visible = false;
+  scene.add(guide);
+
+  const controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.07;
+  controls.rotateSpeed = 0.75;
+  controls.zoomSpeed = 0.8;
+  controls.autoRotateSpeed = 1.1;                              // one calm turn in about a minute
+  controls.addEventListener('start', () => { tween = null; });
+
+  let rig = null, plan = null, mood = 'alabaster', supportVisible = false;
+  let dirty = true, tween = null, raf = 0, last = performance.now(), disposed = false;
+  const invalidate = (shadows = false) => { dirty = true; if (shadows) renderer.shadowMap.needsUpdate = true; };
+
+  function corners(pad = 0) {
+    const { min, max } = plan.bounds, out = [];
+    for (let i = 0; i < 8; i++) {
+      out.push(new Vector3(
+        i & 1 ? max[0] + pad : min[0] - pad, i & 2 ? max[1] + pad : min[1] - pad, i & 4 ? max[2] + pad : min[2] - pad));
+    }
+    return out;
+  }
+
+  // Fit the key light's orthographic shadow camera around the vine (and the
+  // patch of floor its shadow lands on) so every texel is spent on relief.
+  function fitLights() {
+    const { center, radius } = plan.bounds, c = new Vector3(...center), floorY = plan.support.floorY;
+    key.position.copy(c).addScaledVector(KEY_DIR, radius * 2.4 + 1);
+    key.target.position.copy(c);
+    rim.position.copy(c).addScaledVector(RIM_DIR, radius * 2.4 + 1);
+    rim.target.position.copy(c);
+    const points = corners(0.06);
+    if (floorY != null) {
+      for (const p of points.slice()) {
+        points.push(p.clone().addScaledVector(KEY_DIR, -(Math.max(p.y, floorY) - floorY) / KEY_DIR.y));
+      }
+    }
+    const toLight = new Matrix4().lookAt(key.position, c, UP).invert();
+    const lo = new Vector3(Infinity, Infinity, Infinity), hi = new Vector3(-Infinity, -Infinity, -Infinity);
+    for (const p of points) { p.sub(key.position).applyMatrix4(toLight); lo.min(p); hi.max(p); }
+    const cam = key.shadow.camera;
+    cam.left = lo.x; cam.right = hi.x; cam.bottom = lo.y; cam.top = hi.y;
+    cam.near = Math.max(0.05, -hi.z - 0.1); cam.far = -lo.z + 0.1;
+    cam.updateProjectionMatrix();
+    // Bias in texels: enough to clear acne on shallow relief, small enough
+    // that the two faces of a thin leaf shell never leak light between them.
+    const texel = Math.max(hi.x - lo.x, hi.y - lo.y) / SHADOW_MAP;
+    key.shadow.bias = -0.12 * texel;
+    key.shadow.normalBias = 1.6 * texel;
+  }
+
+  function buildGuide() {
+    const positions = [];
+    for (const line of buildSupportLines(plan)) {
+      for (let i = 0; i + 1 < line.length; i++) positions.push(...line[i], ...line[i + 1]);
+    }
+    guide.geometry.dispose();
+    guide.geometry = new BufferGeometry();
+    guide.geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
+    guide.visible = supportVisible && positions.length > 0;
+  }
+
+  // The armature's curated view, pulled back just enough that the whole
+  // mature vine fits the current aspect ratio.
+  function framing() {
+    const view = plan.support.camera, target = new Vector3(...view.target);
+    const dir = new Vector3(...view.position).sub(target), curated = dir.length();
+    dir.normalize();
+    const right = new Vector3().crossVectors(UP, dir).normalize(), up = new Vector3().crossVectors(dir, right);
+    const tanV = Math.tan(view.fov * Math.PI / 360), tanH = tanV * camera.aspect;
+    // Two passes: centre the box on screen at the working distance, then fit.
+    let distance = curated;
+    for (let pass = 0; pass < 2; pass++) {
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      const points = corners().map((p) => p.sub(target));
+      for (const p of points) {
+        const k = distance / Math.max(0.1, distance - p.dot(dir)), x = p.dot(right) * k, y = p.dot(up) * k;
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      }
+      target.addScaledVector(right, (x0 + x1) / 2).addScaledVector(up, (y0 + y1) / 2);
+      distance = 0;
+      for (const p of corners()) {
+        p.sub(target);
+        const forward = p.dot(dir);
+        distance = Math.max(distance, Math.abs(p.dot(right)) / tanH + forward, Math.abs(p.dot(up)) / tanV + forward);
+      }
+      distance *= FIT;
+    }
+    // Hanging bells and curtains get a little more room below than above.
+    target.addScaledVector(up, -LIFT * 2 * tanV * distance);
+    return { position: target.clone().addScaledVector(dir, distance), target, fov: view.fov };
+  }
+
+  function moveCamera(position, target, duration = 0) {
+    if (duration <= 0) {
+      tween = null;
+      camera.position.copy(position);
+      controls.target.copy(target);
+      controls.update();
+    } else {
+      tween = { p0: camera.position.clone(), t0: controls.target.clone(), p1: position.clone(), t1: target.clone(), start: performance.now(), duration };
+    }
+    invalidate();
+  }
+
+  function resetCamera(duration = 650) {
+    if (!plan) return;
+    const view = framing();
+    if (camera.fov !== view.fov) { camera.fov = view.fov; camera.updateProjectionMatrix(); }
+    moveCamera(view.position, view.target, duration);
+  }
+
+  function setCamera(position, target) {
+    const p = new Vector3(...position), t = target ? new Vector3(...target) : controls.target.clone();
+    moveCamera(p, t, 0);
+    render();
+  }
+
+  function setVine(next, growth = 1) {
+    const reframe = !plan || plan.form !== next.form, first = !plan;
+    if (rig) { scene.remove(rig.group); rig.dispose(); }
+    plan = next;
+    rig = createVineRig(plan, material);
+    scene.add(rig.group);
+    rig.update(growth);
+    fitLights();
+    buildGuide();
+    const floorY = plan.support.floorY, radius = plan.bounds.radius;
+    floor.visible = floorY != null;
+    if (floor.visible) floor.position.y = floorY - 0.002;
+    controls.minDistance = radius * 0.22;
+    controls.maxDistance = radius * 5;
+    controls.maxPolarAngle = floor.visible ? Math.PI * 0.535 : Math.PI;   // never look up through the floor
+    camera.near = Math.max(0.02, radius * 0.01);
+    camera.far = radius * 14 + 20;
+    camera.updateProjectionMatrix();
+    if (reframe) resetCamera(first ? 0 : 700);
+    invalidate(true);
+  }
+
+  function setGrowth(growth) {
+    if (!rig) return;
+    rig.update(growth);
+    invalidate(true);
+  }
+
+  function setMood(name) {
+    const m = MOODS[name] ?? MOODS.alabaster;
+    mood = MOODS[name] ? name : 'alabaster';
+    material.color.set(m.vine);
+    material.roughness = m.roughness;
+    material.metalness = 0;
+    material.envMapIntensity = m.env;
+    renderer.toneMappingExposure = m.exposure;
+    scene.background = new Color(m.backdrop);
+    key.color.set(m.key[0]); key.intensity = m.key[1];
+    fill.color.set(m.sky); fill.groundColor.set(m.bounce); fill.intensity = m.fill;
+    rim.color.set(m.rim[0]); rim.intensity = m.rim[1];
+    floor.material.opacity = m.floor;
+    guide.material.color.set(m.guide[0]); guide.material.opacity = m.guide[1];
+    invalidate();
+  }
+
+  function setSupportVisible(visible) {
+    supportVisible = Boolean(visible);
+    guide.visible = supportVisible && (guide.geometry.attributes.position?.count ?? 0) > 0;
+    invalidate();
+  }
+
+  function setTurntable(on) {
+    controls.autoRotate = Boolean(on);
+    invalidate();
+  }
+
+  function resize() {
+    const width = Math.max(1, container.clientWidth), height = Math.max(1, container.clientHeight);
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    invalidate();
+  }
+
+  function render() {
+    renderer.render(scene, camera);
+    dirty = false;
+  }
+
+  function frame(now) {
+    if (disposed) return;
+    raf = requestAnimationFrame(frame);
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    if (tween) {
+      const k = Math.min(1, (now - tween.start) / tween.duration), e = ease(k);
+      camera.position.lerpVectors(tween.p0, tween.p1, e);
+      controls.target.lerpVectors(tween.t0, tween.t1, e);
+      if (k >= 1) tween = null;
+      dirty = true;
+    }
+    if (controls.update(dt) || dirty) render();
+  }
+
+  function getStats() {
+    const base = rig ? rig.getStats() : { growth: 0, stems: 0, organs: 0, triangles: 0, vertices: 0 };
+    return {
+      ...base, mood, species: plan?.species ?? null, form: plan?.form ?? null, seed: plan?.seed ?? null,
+      drawCalls: renderer.info.render.calls,
+      camera: { position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov },
+    };
+  }
+
+  // The visible growth stage as world-space mesh parts for the exporters.
+  const snapshot = () => (rig ? rig.snapshot() : []);
+  // Linear base colour + roughness of the single material (glTF convention).
+  const getMaterial = () => ({ color: [material.color.r, material.color.g, material.color.b, 1], roughness: material.roughness });
+  // A PNG data URL of the plate exactly as lit.
+  const capture = () => { render(); return canvas.toDataURL('image/png'); };
+
+  const observer = new ResizeObserver(resize);
+  observer.observe(container);
+
+  function dispose() {
+    disposed = true;
+    cancelAnimationFrame(raf);
+    observer.disconnect();
+    controls.dispose();
+    if (rig) { scene.remove(rig.group); rig.dispose(); rig = null; }
+    floor.geometry.dispose(); floor.material.dispose();
+    guide.geometry.dispose(); guide.material.dispose();
+    material.dispose();
+    softbox.dispose();
+    renderer.dispose();
+    canvas.remove();
+  }
+
+  setMood(mood);
+  resize();
+  raf = requestAnimationFrame(frame);
+
+  return {
+    canvas, setVine, setGrowth, setMood, setSupportVisible, setTurntable, resetCamera, setCamera,
+    getStats, getMaterial, snapshot, capture, resize, dispose,
+  };
+}

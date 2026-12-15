@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f5ed">
+  <meta name="description" content="A sculptural fieldbook of climbing plants. Grow three vines in a single matte color, turn them in the light, and export a 3D model at any growth stage.">
+  <title>Vine forms · Underleaf 3D</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/instrument.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/src/styles.css">
+</head>
+<body>
+  <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+    <symbol id="i-collapse" viewBox="0 0 24 24"><path d="M9 4v5H4m11-5v5h5m0 6h-5v5M4 15h5v5"/></symbol>
+    <symbol id="i-slant" viewBox="0 0 24 24"><path d="m6 18 12-12M7 6h11v11"/></symbol>
+    <symbol id="i-notes" viewBox="0 0 24 24"><path d="M5 3h13a1 1 0 0 1 1 1v16H6a2 2 0 0 1-2-2V5a2 2 0 0 1 1-2Zm-1 14h15M8 7h7m-7 3h5"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8Z" stroke="none" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7.5 5v14m9-14v14" stroke-width="4"/></symbol>
+    <symbol id="i-replay" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5M4 4v4h4" stroke-width="2.2"/></symbol>
+    <symbol id="i-scope" viewBox="0 0 24 24"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6"/><path d="M8 12h8m-4-4v8"/></symbol>
+    <symbol id="i-support" viewBox="0 0 24 24"><path d="M7 4v16m10-16v16M5 4h14M5 20h14M7 9.5h10M7 14.5h10"/></symbol>
+    <symbol id="i-turn" viewBox="0 0 24 24"><ellipse cx="12" cy="13" rx="9" ry="4.5"/><path d="M12 3v10m7.5 6.5.6-3.2-3.3.2"/></symbol>
+    <symbol id="i-column" viewBox="0 0 24 24"><path d="M8 5h8M7 20h10M9.5 5v15m5-15v15"/></symbol>
+    <symbol id="i-arch" viewBox="0 0 24 24"><path d="M5 20V12a7 7 0 0 1 14 0v8M3 20h4m10 0h4"/></symbol>
+    <symbol id="i-sprig" viewBox="0 0 24 24"><path d="M5 20C9 15 13 12 19 5M10 14.5c-3-.5-4-2.500-3.5-5 2.5.5 4 2 3.5 5Zm4.5-4c.5-3 2.5-4 5-3.5-.5 2.5-2 4-5 3.5Z"/></symbol>
+  </defs></svg>
+  <header class="masthead">
+    <div class="header-inner"><a href="./" class="brand" aria-label="Underleaf 3D home"><img src="/mark.svg" alt="" width="32" height="32">Underleaf<span class="tag">3D</span></a>
+    <nav aria-label="Primary"><a class="current" href="#studies">Fieldbook</a><button id="methodButton">Method <svg><use href="#i-slant"/></svg></button></nav></div>
+  </header>
+  <main class="content" id="studies">
+    <div class="intro">
+      <div><h1>Vine <em>forms</em></h1><p>A sculptural fieldbook of climbing plants, grown in a single color.</p></div>
+    </div>
+    <div class="workbench">
+      <section class="viewer" aria-label="Specimen viewer">
+        <div class="plate" id="plate" data-mood="alabaster">
+          <div class="stage" id="stage"></div>
+          <div class="plate-caption"><span class="fig" id="figure">Fig. 01</span><h2 id="plateTitle">Common ivy</h2><i id="plateLatin">Hedera helix</i></div>
+          <div class="plate-tools" role="group" aria-label="Plate tools">
+            <button id="support" aria-pressed="false" aria-label="Show support" title="Show support"><svg><use href="#i-support"/></svg></button>
+            <button id="turntable" aria-pressed="false" aria-label="Turntable" title="Turntable"><svg><use href="#i-turn"/></svg></button>
+            <button id="resetView" aria-label="Reset view" title="Reset view"><svg><use href="#i-scope"/></svg></button>
+            <button id="expand" aria-label="Expand observation plate" title="Expand plate"><svg><use href="#i-expand"/></svg></button>
+          </div>
+          <span class="plate-hint">Drag to turn · scroll to zoom</span>
+          <span class="register bl"></span><span class="register br"></span>
+        </div>
+        <div class="growth-controls">
+          <div class="transport">
+            <button class="play" id="play" aria-label="Replay growth" title="Replay growth"><svg><use href="#i-replay"/></svg></button>
+            <label for="age">Growth stage</label>
+            <div class="speed" id="speeds" role="group" aria-label="Playback speed">
+              <button data-speed="0.5" aria-pressed="false">0.5×</button>
+              <button data-speed="1" aria-pressed="true">1×</button>
+              <button data-speed="2" aria-pressed="false">2×</button>
+            </div>
+            <output id="ageOut" for="age">100%</output>
+          </div>
+          <div class="timeline"><input id="age" type="range" aria-label="Growth stage" min="0" max="100" value="100" step="0.1"><div class="range-labels"><span>Sprout</span><span>Climbing</span><span>Mature</span></div></div>
+        </div>
+      </section>
+      <aside class="settings" aria-label="Specimen controls">
+        <h2 class="section-title">Specimen index</h2>
+        <div class="species-list" aria-label="Choose a specimen" id="speciesList"></div>
+        <div class="setting-group"><h3>3D form</h3><div class="segmented" id="forms" role="group" aria-label="3D form">
+          <button data-form="column" aria-pressed="false"><svg><use href="#i-column"/></svg>Column</button>
+          <button data-form="arch" aria-pressed="true"><svg><use href="#i-arch"/></svg>Arch</button>
+          <button data-form="sprig" aria-pressed="false"><svg><use href="#i-sprig"/></svg>Sprig</button>
+        </div></div>
+        <div class="setting-row"><h3>Monochrome study</h3><div class="segmented" id="moods" role="group" aria-label="Monochrome study">
+          <button data-mood="alabaster" aria-pressed="true" title="Warm plaster on gallery stone"><span></span>Alabaster</button>
+          <button data-mood="chiaroscuro" aria-pressed="false" title="Ivory plaster on deep obsidian"><span></span>Chiaroscuro</button>
+          <button data-mood="charcoal" aria-pressed="false" title="Graphite on pale paper"><span></span>Charcoal</button>
+        </div></div>
+        <div class="setting-group"><h3>Variation</h3><div class="variation">
+          <span class="seed" title="Growth seed">Seed <b id="seedOut">7</b></span>
+          <button class="chip" id="newSeed">New seed</button>
+          <button class="chip quiet" id="resetSeed">Reset seed</button>
+        </div></div>
+        <div class="setting-group"><h3>Export 3D model</h3>
+          <div class="exports" id="exports">
+            <button class="chip" data-format="glb" title="glTF binary for the web, Blender and viewers"><svg><use href="#i-save"/></svg>.GLB</button>
+            <button class="chip" data-format="stl" title="Binary STL for 3D printing"><svg><use href="#i-save"/></svg>.STL</button>
+            <button class="chip" data-format="obj" title="Wavefront OBJ for mesh interchange"><svg><use href="#i-save"/></svg>.OBJ</button>
+          </div>
+          <p class="export-note" id="exportNote">Saves the growth stage on the plate.</p>
+        </div>
+        <dl class="readout" aria-label="Mesh readout">
+          <div><dt>Stems</dt><dd id="statStems">0</dd></div>
+          <div><dt>Organs</dt><dd id="statOrgans">0</dd></div>
+          <div><dt>Triangles</dt><dd id="statTriangles">0</dd></div>
+        </dl>
+      </aside>
+    </div>
+    <section class="notes" id="notes" aria-label="Field notes"><div class="note-head"><svg><use href="#i-notes"/></svg><h2>Field notes</h2></div><div class="note-list" id="noteList"></div></section>
+  </main>
+  <dialog id="method"><div class="dialog-head"><img src="/mark.svg" width="29" height="29" alt=""><button id="closeMethod" aria-label="Close method"><svg><use href="#i-close"/></svg></button></div><h2>Sculpting <em>method</em></h2><div id="methodCopy"></div></dialog>
+  <p id="status" class="sr-only" role="status"></p>
+  <script type="module" src="/src/app.js"></script>
+</body></html>
