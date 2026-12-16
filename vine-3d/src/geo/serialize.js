@@ -2,7 +2,11 @@
 //   parts = [{ name, positions: Float32Array, normals: Float32Array, indices: Uint32Array }]
 // toOBJ -> string, toSTL / toGLB -> Uint8Array.
 
+import { UNIT_MM } from '../sim/airtag.js';
+
 export const PRINT_HEIGHT_MM = 120;
+// Forms with a real-life size: millimeters per studio unit.
+export const TRUE_SCALE = { airtag: UNIT_MM };
 
 export function partsExtent(parts) {
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
@@ -30,8 +34,16 @@ export function scaledParts(parts, height, up = 'y') {
   });
 }
 
-export function toOBJ(parts, title = 'Underleaf 3D vine') {
-  const out = [`# ${title}`, '# single-material sculptural model, Y-up'];
+// Parts scaled by `k` and laid flat, face up: centered over the origin, their
+// thin axis Z standing on z = 0.
+export function flatParts(parts, k = UNIT_MM) {
+  if (!parts.length) return parts;
+  const { min, max } = partsExtent(parts), from = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, min[2]];
+  return parts.map((part) => ({ ...part, positions: part.positions.map((v, i) => (v - from[i % 3]) * k) }));
+}
+
+export function toOBJ(parts, title = 'Underleaf 3D vine', note = 'Y-up') {
+  const out = [`# ${title}`, `# single-material sculptural model, ${note}`];
   const n = (x) => (Math.abs(x) < 5e-7 ? '0' : x.toFixed(6).replace(/\.?0+$/, ''));
   let base = 1;
   for (const part of parts) {
@@ -72,9 +84,11 @@ export function toSTL(parts, title = 'Underleaf 3D vine') {
   return bytes;
 }
 
-// Binary glTF 2.0: one node per named group under a root, one shared matte
-// material, uint32 indices, float32 POSITION + NORMAL.
+// Binary glTF 2.0: one node per named group under a root, uint32 indices,
+// float32 POSITION + NORMAL. Parts share one matte material unless they bring
+// their own { name, color, roughness, metalness }.
 export function toGLB(parts, { name = 'Vine', color = [0.91, 0.89, 0.85, 1], roughness = 0.84 } = {}) {
+  const shared = { name: 'Monochrome', color, roughness, metalness: 0 }, materials = [...new Set(parts.map((p) => p.material ?? shared))];
   const views = [], accessors = [], meshes = [], nodes = [{ name, children: [] }], chunks = [];
   let offset = 0;
   const addView = (array, target) => {
@@ -90,13 +104,13 @@ export function toGLB(parts, { name = 'Vine', color = [0.91, 0.89, 0.85, 1], rou
     const position = accessors.push({ bufferView: addView(P, 34962), componentType: 5126, count: P.length / 3, type: 'VEC3', min: lo, max: hi }) - 1;
     const normal = accessors.push({ bufferView: addView(part.normals, 34962), componentType: 5126, count: P.length / 3, type: 'VEC3' }) - 1;
     const indices = accessors.push({ bufferView: addView(part.indices, 34963), componentType: 5125, count: part.indices.length, type: 'SCALAR' }) - 1;
-    meshes.push({ name: part.name, primitives: [{ attributes: { POSITION: position, NORMAL: normal }, indices, material: 0, mode: 4 }] });
+    meshes.push({ name: part.name, primitives: [{ attributes: { POSITION: position, NORMAL: normal }, indices, material: materials.indexOf(part.material ?? shared), mode: 4 }] });
     nodes[0].children.push(nodes.push({ name: part.name, mesh: meshes.length - 1 }) - 1);
   }
   const gltf = {
     asset: { version: '2.0', generator: 'Underleaf 3D' },
     scene: 0, scenes: [{ name, nodes: [0] }], nodes, meshes,
-    materials: [{ name: 'Monochrome', pbrMetallicRoughness: { baseColorFactor: color, metallicFactor: 0, roughnessFactor: roughness } }],
+    materials: materials.map((m) => ({ name: m.name, pbrMetallicRoughness: { baseColorFactor: m.color, metallicFactor: m.metalness, roughnessFactor: m.roughness } })),
     buffers: [{ byteLength: offset }], bufferViews: views, accessors,
   };
   if (!parts.length) { delete gltf.meshes; delete gltf.materials; delete gltf.buffers; delete gltf.bufferViews; delete gltf.accessors; delete nodes[0].children; }
@@ -115,4 +129,20 @@ export function toGLB(parts, { name = 'Vine', color = [0.91, 0.89, 0.85, 1], rou
     for (const [at, data] of chunks) bytes.set(data, start + 8 + at);
   }
   return bytes;
+}
+
+// Read back a binary glTF written by toGLB, for the headless checks:
+// { json, meshes: [{ name, material, positions, normals, indices }], min, max, size }.
+export function readGLB(bytes) {
+  const data = Uint8Array.from(bytes), view = new DataView(data.buffer);          // a copy: file buffers may be unaligned
+  const jsonLength = view.getUint32(12, true), start = 28 + jsonLength;
+  if (view.getUint32(0, true) !== 0x46546c67 || view.getUint32(4, true) !== 2 || view.getUint32(8, true) !== data.length) throw new Error('Not a complete binary glTF 2.0 file');
+  if (view.getUint32(16, true) !== 0x4e4f534a || view.getUint32(start - 4, true) !== 0x004e4942) throw new Error('Unexpected glTF chunks');
+  const json = JSON.parse(new TextDecoder().decode(data.subarray(20, 20 + jsonLength)));
+  const read = (index, Type, width) => { const a = json.accessors[index]; return new Type(data.buffer, start + json.bufferViews[a.bufferView].byteOffset, a.count * width); };
+  const meshes = json.nodes.filter((n) => n.mesh !== undefined).map((n) => {
+    const { attributes, indices, material } = json.meshes[n.mesh].primitives[0];
+    return { name: n.name, material: json.materials[material], positions: read(attributes.POSITION, Float32Array, 3), normals: read(attributes.NORMAL, Float32Array, 3), indices: read(indices, Uint32Array, 1) };
+  });
+  return { json, meshes, ...partsExtent(meshes) };
 }

@@ -47,6 +47,21 @@ export function blossomSpan(o, k) {
   return [o.pos[k] + Math.min(ends[0] - side, ends[1] - side, back - narrow), o.pos[k] + Math.max(ends[0] + side, ends[1] + side, back + narrow)];
 }
 
+// Points enclosing a mature blossom whatever its cup and turn, as
+// [forward, radial] stations of a body of revolution: the receptacle, the
+// underside of the petals, their tips and the upper side.
+const HULL = [[-0.2, 0], [-0.2, 0.3], [-0.02, 0.55], [0.1, 0.8], [0.15, 1.04], [0.45, 1.06], [0.76, 1.04], [0.5, 0.6]];
+const SPOKES = Array.from({ length: 16 }, (_, i) => [Math.cos(Math.PI * i / 8), Math.sin(Math.PI * i / 8)]);
+
+// Does the whole blossom stay where every distance field is at least `margin`?
+export function staysClear(o, fields, margin = 0.02) {
+  const { pos: p, forward: f, right: r, up: u, radius: R } = o;
+  return HULL.every(([x, s]) => SPOKES.every(([c, n]) => {
+    const q = [0, 1, 2].map((k) => p[k] + R * (f[k] * x + s * (r[k] * c + u[k] * n)));
+    return fields.every((field) => field(q) >= margin);
+  }));
+}
+
 // Uniform hash grid of wood samples { p, r }.
 class Grid {
   constructor(cell = 0.3) { this.cell = cell; this.map = new Map(); }
@@ -76,9 +91,12 @@ function piercesFace(o, p, r, within) {
 // poses:   (site, radius, tier) -> candidate blossoms, the preferred pose first;
 //          each has a `stalk` polyline and `stalkRadius`
 // wood:    [{ p, r }] samples of the vines
+// keepOut: { wood, bloom } distance fields (blossoms obey both, stalks `wood`)
+// pockets: [{ p, r }] bare spots no blossom may cover
 // Returns the accepted candidates. Sites are tried most open first.
-export function packBlossoms(tiers, poses, { wood = [], floorY = null, supportDistance = null } = {}) {
+export function packBlossoms(tiers, poses, { wood = [], floorY = null, supportDistance = null, keepOut = null, pockets = [] } = {}) {
   const accepted = [], cores = [], grid = new Grid();
+  const zones = keepOut && [...keepOut.wood, ...keepOut.bloom];
   for (const { p, r } of wood) grid.add(p, r);
 
   const fits = (o) => {
@@ -92,6 +110,8 @@ export function packBlossoms(tiers, poses, { wood = [], floorY = null, supportDi
       if (coresIntersect(core, cores[i])) return false;
       if (o.stalk.some((p) => piercesFace(other, p, o.stalkRadius, 0.62))) return false;
     }
+    if (pockets.some(({ p, r }) => dist(p, o.pos) < 0.92 * o.radius + r)) return false;
+    if (zones && !(staysClear(o, zones) && o.full.every((p) => keepOut.wood.every((field) => field(p) > 1.05 * o.stalkRadius)))) return false;
     return !grid.some(o.pos, 1.3 * o.radius, ({ p, r }) => piercesFace(o, p, r, 0.86));
   };
   const openness = (site, o) => dist(site.joint, o.pos) - 0.75 * o.radius;

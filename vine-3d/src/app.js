@@ -4,13 +4,14 @@ import { grow3d } from './sim/grow3d.js';
 import { formNames } from './sim/armatures.js';
 import { createStudio, moodNames } from './viewer/scene.js';
 import { exportModel, FORMATS } from './viewer/exporters.js';
-import { PRINT_HEIGHT_MM } from './geo/serialize.js';
+import { PRINT_HEIGHT_MM, TRUE_SCALE } from './geo/serialize.js';
 
 const forms = {
-  wrap: { name: 'Wrap', figure: '01', note: 'Four vines wind around a rounded pillow, two in each direction, and graft wherever they cross. Blossoms cover every side but the flat underside it stands on.' },
-  column: { name: 'Column', figure: '02', note: 'The same counter-wound lattice stood on end. It rises from four flared feet and draws together into a rounded crown, with flowers all the way around.' },
-  arch: { name: 'Arch', figure: '03', note: 'Each leg is a pair of twined vines. The two legs run past each other across the crown and fuse, so the whole arch prints as one connected piece.' },
-  sprig: { name: 'Sprig', figure: '04', note: 'A single cutting with stubby side branches. Use it to study the dimpled centers and rounded rims up close, or to watch a star-shaped bud open.' },
+  airtag: { name: 'AirTag', figure: '01', note: 'A real-size keychain case. Four stout vines root in a snug cradle, weave over both faces and embrace the eyelet, with bare spots left so the stems stay visible.' },
+  wrap: { name: 'Wrap', figure: '02', note: 'Four vines wind around a rounded pillow, two in each direction, and graft wherever they cross. Blossoms cover every side but the flat underside it stands on.' },
+  column: { name: 'Column', figure: '03', note: 'The same counter-wound lattice stood on end. It rises from four flared feet and draws together into a rounded crown, with flowers all the way around.' },
+  arch: { name: 'Arch', figure: '04', note: 'Each leg is a pair of twined vines. The two legs run past each other across the crown and fuse, so the whole arch prints as one connected piece.' },
+  sprig: { name: 'Sprig', figure: '05', note: 'A single cutting with stubby side branches. Use it to study the dimpled centers and rounded rims up close, or to watch a star-shaped bud open.' },
 };
 const method = [
   ['One flower', 'Every organ is the same five-petaled star blossom: plump pointed petals, crisp sinuses cut halfway in, a rounded rim and a sunken dimple at the center. There are no leaves or tendrils. Only size, cup, tilt and turn vary.'],
@@ -18,10 +19,11 @@ const method = [
   ['Four sizes', 'The largest blossoms are placed first and stand proudest on short stout stalks. Medium, small and baby blossoms then go wherever the blanket is still most open, sitting closer to the vine.'],
   ['Shingling', 'Each blossom reserves only a thin core disk about half its width. Cores never touch, so the dimples stay distinct, while the outer petals are free to overlap. Places are settled before anything grows, so nothing pops in or out.'],
   ['Unfolding', 'A blossom starts as a closed five-lobed bud with its petals folded steeply over the center, then swells and opens into its wide face. It appears only once its stalk has arrived.'],
-  ['Print and export', 'The buttons save exactly the growth stage on the plate. STL is scaled to 120 mm tall in millimeters with Z up, ready for Bambu Studio, PrusaSlicer or Cura. The wrap, column and arch stand flat on the bed. The sprig has no foot, so print it with supports. GLB stays Y-up and keeps the single material, and OBJ opens almost anywhere.'],
+  ['Print and export', 'The buttons save exactly the growth stage on the plate. STL is scaled to 120 mm tall in millimeters with Z up, ready for Bambu Studio, PrusaSlicer or Cura. The wrap, column and arch stand flat on the bed. The sprig has no foot, so print it with supports. The AirTag case is different: every format is saved at true size in millimeters, lying face up, without the AirTag and key ring shown on the plate. Print it with supports. For the other forms GLB stays Y-up and keeps the single material, and OBJ opens almost anywhere.'],
+  ['AirTag fit', 'The pocket follows the 31.9 × 8 mm AirTag with 0.25 mm to spare, and the eyelet has a 6.8 mm hole that nothing grows across. The shell is one closed piece with lips on both sides, so a rigid print will not open to let the AirTag in. Treat it as a form study until a split or snap is added.'],
 ];
 
-const DEFAULTS = { form: 'wrap', mood: 'blush', growth: 100, seed: 7, support: false, turntable: false, speed: 1 };
+const DEFAULTS = { form: 'airtag', mood: 'blush', growth: 100, seed: 7, airtag: true, support: false, turntable: false, speed: 1 };
 const DURATION = 15000;                                        // ms for 0 → 100% at 1×
 const $ = (id) => document.getElementById(id);
 const icon = (id) => `<svg aria-hidden="true"><use href="#i-${id}"/></svg>`;
@@ -35,7 +37,7 @@ function sanitize(patch, base) {
   if (patch.growth != null && patch.growth !== '' && Number.isFinite(Number(patch.growth))) next.growth = clampPct(Number(patch.growth));
   if (patch.seed != null && patch.seed !== '' && Number.isFinite(Number(patch.seed))) next.seed = Math.abs(Math.trunc(Number(patch.seed))) % 4294967296;
   if ([0.5, 1, 2].includes(Number(patch.speed))) next.speed = Number(patch.speed);
-  for (const flag of ['support', 'turntable']) {
+  for (const flag of ['support', 'turntable', 'airtag']) {
     if (patch[flag] != null) next[flag] = patch[flag] === true || patch[flag] === '1' || patch[flag] === 'true';
   }
   return next;
@@ -66,7 +68,8 @@ function updateReadout() {
   const stats = studio.getStats();
   $('statStems').textContent = count.format(stats.stems);
   $('statBlossoms').textContent = count.format(stats.blossoms);
-  $('statSizes').textContent = stats.blossomSpan ? `${stats.blossomSpan.map((v) => Math.round(v * PRINT_HEIGHT_MM)).join('–')} mm` : '–';
+  const real = TRUE_SCALE[state.form], mm = real ?? PRINT_HEIGHT_MM / stats.matureHeight;
+  $('statSizes').textContent = stats.blossomSpan ? `${stats.blossomSpan.map((v) => (real ? (v * mm).toFixed(1) : Math.round(v * mm))).join('–')} mm` : '–';
   $('statTriangles').textContent = count.format(stats.triangles);
 }
 
@@ -77,8 +80,10 @@ function updatePrintNote() {
   clearTimeout(printTimer);
   printTimer = setTimeout(() => {
     if (animation) { updatePrintNote(); return; }
-    const size = studio?.getSize(), mm = (v) => Math.round(v / size[1] * PRINT_HEIGHT_MM);
-    $('printNote').textContent = `${size ? size.map(mm).join(' × ') : PRINT_HEIGHT_MM} mm · Z-up watertight STL`;
+    const size = studio?.getSize(), real = TRUE_SCALE[state.form];
+    if (!size) { $('printNote').textContent = ''; return; }
+    const mm = real ?? PRINT_HEIGHT_MM / size[1];
+    $('printNote').textContent = `${size.map((v) => Math.round(v * mm)).join(' × ')} mm · ${real ? '1:1 mm' : 'Z-up'} watertight STL`;
   }, 150);
 }
 
@@ -102,9 +107,10 @@ function syncGrowth() {
 }
 
 function syncStudy() {
-  const { name, figure } = forms[state.form];
+  const { name, figure } = forms[state.form], cased = state.form === 'airtag';
   $('figure').textContent = `Fig. ${figure} · ${name}`;
-  studio?.canvas.setAttribute('aria-label', `Star blossoms on vines grown as a ${state.form}, ${Math.round(state.growth)}% grown, in ${state.mood}`);
+  for (const id of ['airtag', 'flip', 'import']) $(id).hidden = !cased;
+  studio?.canvas.setAttribute('aria-label', `Star blossoms on vines grown as ${cased ? 'an AirTag keychain case' : `a ${state.form}`}, ${Math.round(state.growth)}% grown, in ${state.mood}`);
   press($('forms'), 'form', state.form);
   press($('moods'), 'mood', state.mood);
   press($('speeds'), 'speed', state.speed);
@@ -112,7 +118,7 @@ function syncStudy() {
   $('plate').dataset.mood = state.mood;
   $('seedOut').textContent = state.seed;
   $('resetSeed').disabled = state.seed === DEFAULTS.seed;
-  for (const [id, flag, on, off] of [['support', 'support', 'Hide support', 'Show support'], ['turntable', 'turntable', 'Stop turntable', 'Start turntable']]) {
+  for (const [id, flag, on, off] of [['airtag', 'airtag', 'Hide AirTag and key ring', 'Show AirTag and key ring'], ['support', 'support', 'Hide support', 'Show support'], ['turntable', 'turntable', 'Stop turntable', 'Start turntable']]) {
     $(id).setAttribute('aria-pressed', String(state[flag]));
     $(id).setAttribute('aria-label', state[flag] ? on : off);
     $(id).title = state[flag] ? on : off;
@@ -141,6 +147,7 @@ function setState(patch = {}) {
   if (studio) {
     if (moodChanged) studio.setMood(state.mood);
     if (regrow) studio.setVine(grow3d(state.form, state.seed), state.growth / 100);
+    studio.setReferenceVisible(state.airtag);
     studio.setSupportVisible(state.support);
     studio.setTurntable(state.turntable);
   }
@@ -197,6 +204,26 @@ $('support').addEventListener('click', () => setState({ support: !state.support 
 $('turntable').addEventListener('click', () => setState({ turntable: !state.turntable }));
 $('resetView').addEventListener('click', () => studio?.resetCamera());
 
+$('airtag').addEventListener('click', () => setState({ airtag: !state.airtag }));
+$('flip').addEventListener('click', () => studio?.flip());
+$('import').addEventListener('click', () => $('importFile').click());
+$('importFile').addEventListener('change', async () => {
+  const [file] = $('importFile').files;
+  $('importFile').value = '';                                    // so the same file can be chosen again
+  if (!file || !studio) return;
+  let message;
+  try {
+    if (!await studio.importReference(file)) return;
+    setState({ airtag: true });
+    message = `Showing ${file.name} in the case. Reload the page for the stock AirTag.`;
+  } catch (error) {
+    console.error(error);
+    message = `Could not open ${file.name}. Use a self-contained .glb, .gltf, .stl or .obj file.`;
+  }
+  $('exportNote').textContent = message;
+  $('status').textContent = message;
+});
+
 $('exports').addEventListener('click', (event) => {
   const button = event.target.closest('[data-format]');
   if (!button || !studio) return;
@@ -245,6 +272,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) stop(
 try {
   studio = createStudio($('stage'));
   studio.setMood(state.mood);
+  studio.setReferenceVisible(state.airtag);
   studio.setVine(grow3d(state.form, state.seed), state.growth / 100);
   studio.setSupportVisible(state.support);
   studio.setTurntable(state.turntable);
@@ -265,5 +293,6 @@ window.__underleaf3d = {
   setCamera: (position, target) => studio?.setCamera(position, target),
   getStats: () => studio?.getStats() ?? null,
   resetCamera: () => studio?.resetCamera(0),
+  flip: (duration) => studio?.flip(duration),
   capture: () => studio?.capture() ?? null,
 };

@@ -46,7 +46,7 @@ function bendMeridian(lean, curl) {
 const along = (table, s) => { const q = min(s / SMAX, 1) * STEPS, i = min(STEPS - 1, Math.floor(q)); return lerp(table[i], table[i + 1], q - i); };
 
 export function blossom(b, o, unfurl) {
-  const L = blossomLattice(o.tier), C = character(o.seed), rim = RIM[o.tier];
+  const L = blossomLattice(o.tier), C = character(o.seed), heft = o.heft ?? 1, rim = RIM[o.tier] * heft;
   const open = smoothstep(0.12, 1, unfurl);
   // Mature face spans exactly the blossom's radius, whatever its cup.
   bendMeridian(C.cup, C.curl);
@@ -54,7 +54,7 @@ export function blossom(b, o, unfurl) {
   // Bud: petals stand folded ~70 degrees and close over the center.
   bendMeridian(lerp(70 * RAD, C.cup, open), lerp(26 * RAD, C.curl, open));
   // A closed bud is thickened a little, like an unopened succulent star.
-  const flesh = C.plump * lerp(1.12, 1, open);
+  const flesh = C.plump * heft * lerp(1.12, 1, open);
 
   S.reset(true, L.key);
   S.add(SOCKET * k, 0, 0, 0, PIT.floor * k, (rim + 0.05 + CONE.depth) * k);

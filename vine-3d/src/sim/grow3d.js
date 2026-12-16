@@ -7,6 +7,7 @@ import {
   perpendicular, bspline, resample, arcLength, makeCurve,
 } from './math3d.js';
 import { createArmature } from './armatures.js';
+import { gradient } from './airtag.js';
 import { packBlossoms, blossomSpan } from './spacing3d.js';
 
 const UP = [0, 1, 0];
@@ -15,7 +16,7 @@ const WOODY = new Set(['leader', 'lateral']);
 // share: of all blossoms; radius: mature outer radius; lift: how far the stalk
 // tip stands off the vine's surface (big blossoms ride prouder); stalk: its
 // radius; tilt: share of TILT it may lean; delay / open: when it sprouts after the vine passes, and how long it
-// takes to unfold.
+// takes to unfold. Armatures may bring tiers of their own; heft thickens petals.
 export const TIERS = [
   { name: 'hero', share: 0.18, radius: [0.21, 0.28], lift: [0.09, 0.14], stalk: 0.031, tilt: 0.65, delay: 0.01, open: 0.2 },
   { name: 'mid', share: 0.34, radius: [0.13, 0.19], lift: [0.065, 0.125], stalk: 0.026, tilt: 0.85, delay: 0.02, open: 0.16 },
@@ -23,7 +24,7 @@ export const TIERS = [
   { name: 'baby', share: 0.18, radius: [0.058, 0.082], lift: [0.035, 0.1], stalk: 0.0185, tilt: 1, delay: 0.05, open: 0.1 },
 ];
 export const TILT = 25 * Math.PI / 180;      // organic tilt off the outward direction
-const TAPER = 0.36;                          // how much a vine thins from base to tip (as in stems3d)
+export const TAPER = 0.36;                   // how much a vine thins from base to tip
 const SITES = 14;                            // candidate sites per blossom dealt
 
 function deepFreeze(value) {
@@ -34,7 +35,7 @@ function deepFreeze(value) {
   return value;
 }
 
-export function grow3d(form = 'wrap', seed = 1) {
+export function grow3d(form = 'airtag', seed = 1) {
   const rand = mulberry32(seed), between = (a, b) => lerp(a, b, rand());
   const arm = createArmature(form, rand);
   const solid = Number.isFinite(arm.supportDistance([0, 1, 0]));
@@ -54,7 +55,7 @@ export function grow3d(form = 'wrap', seed = 1) {
     return stem;
   }
   const arrival = (stem, i) => lerp(stem.birth, stem.finish, stem.distances[i] / stem.len);
-  const girth = (stem, i) => stem.radius * (1 - TAPER * (stem.distances[i] / stem.len) ** 1.3);
+  const girth = (stem, i) => stem.radius * (1 - (stem.taper ?? TAPER) * (stem.distances[i] / stem.len) ** 1.3);
 
   // A stubby side shoot borrows its parent's direction, then fans to one side
   // and out into open air.
@@ -71,10 +72,23 @@ export function grow3d(form = 'wrap', seed = 1) {
     return pts;
   }
 
+  // Hard limit: wood of radius r is pushed out of every keep-out zone.
+  const evict = (path, r) => path.map((p) => {
+    for (let pass = 0; pass < 6; pass++) for (const field of arm.keepOut.wood) {
+      const d = field(p) - 1.06 * r;
+      if (d < 0) p = madd(p, gradient(field, p), 0.002 - d);
+    }
+    return p;
+  });
+
   for (const L of arm.leaders) {
-    const rail = bspline(L.controls), path = resample(rail, Math.max(8, Math.ceil(arcLength(rail).len / 0.03)));
-    const stem = addStem('leader', path, arm.stemRadius * L.weight, L.start, L.end, { order: 0, axis: L.id, grounded: Boolean(L.grounded), bare: L.bare ?? 0 });
+    const rail = bspline(L.controls);
+    let path = resample(rail, Math.max(8, Math.ceil(arcLength(rail).len / 0.03)));
+    if (arm.keepOut) path = evict(path, arm.stemRadius * L.weight);
+    const extra = L.rooted ? { taper: L.taper, rooted: L.rooted } : {};
+    const stem = addStem('leader', path, arm.stemRadius * L.weight, L.start, L.end, { order: 0, axis: L.id, grounded: Boolean(L.grounded), bare: L.bare ?? 0, ...extra });
     const B = arm.branching;
+    if (!B) continue;
     let side = rand() < 0.5 ? -1 : 1;
     for (let at = between(...B.first); at < stem.len - B.tail; at += between(...B.step)) {
       const i = stem.distances.findIndex((d) => d >= at), len = between(...B.length) * (1.1 - 0.25 * at / stem.len);
@@ -98,13 +112,14 @@ export function grow3d(form = 'wrap', seed = 1) {
     let dir = weighted([stem.normals[i], Math.cos(phi)], [stem.binormals[i], Math.sin(phi)], [T, tip ? between(0, 1.4) : between(-0.35, 0.35)]);
     if (solid) dir = madd(dir, out, 0.45 + Math.max(0, -dot(dir, out)));
     dir = normalize(dir, out);
-    return { stem, i, dir, joint: madd(p, dir, girth(stem, i) + between(...tier.lift)), whim: between(0, 0.05) };
+    const joint = madd(p, dir, girth(stem, i) + between(...tier.lift));
+    return { stem, i, dir, joint, whim: between(0, 0.05) + (arm.favor?.(joint, tier.name) ?? 0) };
   }
 
   // Candidate poses at a site: facing outward with a small organic tilt, and,
   // if that is blocked, tilted otherwise or lifted off the plate.
   function poses({ stem, i, dir, joint }, radius, tier) {
-    const out = normalize(weighted([arm.outwardDir(joint), 0.75], [dir, 0.35]), dir), root = stem.pts[i];
+    const out = normalize(weighted([(arm.facing ?? arm.outwardDir)(joint), 0.75], [dir, 0.35]), dir), root = stem.pts[i];
     const side = perpendicular(out), roll = rand() * TAU, tries = [];
     for (let k = 0; k < 5; k++) tries.push(rotate(out, rotate(side, out, rand() * TAU), TILT * tier.tilt * Math.sqrt(rand())));
     if (arm.floorY !== null && !arm.trimSkirt && joint[1] < arm.floorY + 0.4) for (const k of [0.45, 0.9]) tries.push(normalize(madd(out, UP, k), UP));
@@ -121,14 +136,14 @@ export function grow3d(form = 'wrap', seed = 1) {
   }
 
   // ---- Pack the blanket: largest first, gaps filled by ever smaller blooms ----
-  const tiers = TIERS.map((tier) => {
+  const tiers = (arm.tiers ?? TIERS).map((tier) => {
     const n = Math.round(arm.blossoms * tier.share);
     // Evenly spread radii, so every plant carries its tier's whole range.
     const radii = Array.from({ length: n }, (_, k) => lerp(tier.radius[1], tier.radius[0], (k + (k && k < n - 1 ? between(-0.4, 0.4) : 0)) / Math.max(1, n - 1)));
     return { ...tier, radii, sites: Array.from({ length: n * SITES + 200 }, () => site(tier)) };
   });
   const wood = vines.flatMap((s) => s.pts.flatMap((p, i) => (i % 2 ? [] : [{ p, r: girth(s, i) }])));
-  const placed = packBlossoms(tiers, poses, { wood, floorY: arm.floorY, supportDistance: solid ? arm.supportDistance : null });
+  const placed = packBlossoms(tiers, poses, { wood, floorY: arm.floorY, supportDistance: solid ? arm.supportDistance : null, keepOut: arm.keepOut, pockets: arm.pockets });
 
   // Nothing hangs in mid-air at any stage: a stalk sprouts only once its vine
   // has passed the joint, a blossom only once its stalk is there.
@@ -140,7 +155,7 @@ export function grow3d(form = 'wrap', seed = 1) {
     const birth = arrival(stem, i) + tier.delay + between(0, 0.025);
     const pedicel = addStem('pedicel', full, stalkRadius, birth, birth + 0.025, { parent: stem.id, bears: id });
     const bloom = pedicel.finish + between(0, 0.015);
-    organs.push({ seed: id, kind: 'flower', tier: tier.name, ...o, stem: pedicel.id, birth: bloom, finish: bloom + tier.open * between(0.9, 1.1) });
+    organs.push({ seed: id, kind: 'flower', tier: tier.name, ...(tier.heft ? { heft: tier.heft } : {}), ...o, stem: pedicel.id, birth: bloom, finish: bloom + tier.open * between(0.9, 1.1) });
   }
   // A side shoot that ended up carrying nothing is never grown.
   const carrying = new Set(stems.filter((s) => s.kind === 'pedicel').map((s) => s.parent));
@@ -156,11 +171,13 @@ export function grow3d(form = 'wrap', seed = 1) {
   for (const s of outStems) for (const p of s.pts) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], p[k]); max[k] = Math.max(max[k], p[k]); }
   for (const o of outOrgans) for (let k = 0; k < 3; k++) { const [a, b] = blossomSpan(o, k); min[k] = Math.min(min[k], a); max[k] = Math.max(max[k], b); }
 
+  if (arm.extent) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], arm.extent.min[k]); max[k] = Math.max(max[k], arm.extent.max[k]); }
+
   return deepFreeze({
     form, seed,
     bounds: { min, max, center: scale(add(min, max), 0.5), size: sub(max, min), radius: dist(max, min) / 2 },
     stems: outStems,
     organs: outOrgans,
-    support: { form, floorY: arm.floorY, camera: arm.camera, guideGeometry: arm.guideGeometry },
+    support: { form, base: arm.base ?? null, floorY: arm.floorY, camera: arm.camera, guideGeometry: arm.guideGeometry },
   });
 }

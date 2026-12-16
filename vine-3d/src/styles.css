@@ -53,6 +53,8 @@ h1 em{font-weight:400}
 .plate-tools button{color:var(--plate-muted);height:30px;width:32px;display:grid;place-items:center;border:1px solid var(--register);border-radius:3px;transition:background .15s,color .15s}
 .plate-tools button:hover{background:var(--tool-hover)}
 .plate-tools button[aria-pressed=true]{background:var(--tool-on);color:var(--plate-ink);border-color:var(--plate-muted)}
+.plate-tools .worded{width:auto;display:flex;align-items:center;gap:6px;padding:0 9px;font:10px/1 var(--mono);letter-spacing:.04em}
+.plate-tools [hidden]{display:none}
 .plate-tools svg{width:14px;height:14px}
 .plate-hint{position:absolute;left:0;right:0;bottom:13px;text-align:center;letter-spacing:.12em;pointer-events:none;opacity:.8}
 .register{position:absolute;width:9px;height:9px;color:var(--register);pointer-events:none}
@@ -122,7 +124,7 @@ input[type=range]:focus-visible::-moz-range-thumb{box-shadow:0 0 0 2px #a35e28}
 .note-head{display:flex;align-items:center;gap:9px;white-space:nowrap}
 .note-head svg{stroke:#69745e}
 .note-head h2{font:400 25px/1.15 var(--serif);letter-spacing:-.01em}
-.note-list{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(16px,2.2vw,34px)}
+.note-list{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:clamp(14px,1.7vw,26px)}
 .note{padding-left:14px;border-left:1px solid var(--line);transition:border-color .2s}
 .note[data-current=true]{border-left:2px solid #526d49;padding-left:13px}
 .note .fig{color:var(--sub)}
@@ -169,7 +171,9 @@ body.expanded{overflow:hidden}
   .plate-caption{top:14px;left:15px;max-width:52%}
   .plate-caption h2{font-size:27px;margin:5px 0 2px}
   .plate-caption i{font-size:15px}
-  .plate-tools{top:10px;right:10px;gap:4px}
+  .plate-tools{top:10px;right:10px;gap:4px;max-width:46%;flex-wrap:wrap;justify-content:flex-end}
+  .plate-tools .worded{width:32px;padding:0;justify-content:center}
+  .plate-tools .worded span{display:none}
   .growth-controls{padding:12px 15px 14px}
   .section-title{font-size:28px;margin-bottom:12px}
   .setting-group{margin-top:16px;padding-top:15px}

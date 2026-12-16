@@ -4,14 +4,16 @@
 //   const rig = createVineRig(plan, material);
 //   scene.add(rig.group); rig.update(growth);
 //
-// Group children: 'Stems' and 'Blossoms', sharing the one monochrome material.
+// Group children: 'Stems' and 'Blossoms', preceded by 'Cradle' on forms with a
+// printed base, all sharing the one monochrome material.
 import { BufferGeometry, BufferAttribute, Group, Mesh, DynamicDrawUsage, Sphere, Box3, Vector3 } from 'three';
 import { clamp } from '../sim/math3d.js';
 import { MeshBuilder } from './mesh.js';
 import { mergeStems } from './stems3d.js';
 import { buildOrgan } from './organs3d.js';
+import { airtagCase } from './airtagCase.js';
 
-export const GROUP_NAMES = ['Stems', 'Blossoms'];
+export const groupNames = (plan) => (plan.support.base ? ['Cradle', 'Stems', 'Blossoms'] : ['Stems', 'Blossoms']);
 const UNFURL_STEPS = 256;      // unfurl quantization: 0 = unborn, UNFURL_STEPS = mature
 
 function bounded(geometry, plan) {
@@ -146,11 +148,30 @@ class OrganBatch {
   dispose() { this.mesh.geometry.dispose(); }
 }
 
+// The case base stands complete from the first moment; only the vines grow.
+class BaseBatch {
+  constructor(name, plan, material) {
+    const { positions, normals, indices } = airtagCase(), geometry = bounded(new BufferGeometry(), plan);
+    geometry.setAttribute('position', new BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new BufferAttribute(normals, 3));
+    geometry.setIndex(new BufferAttribute(indices, 1));
+    this.mesh = new Mesh(geometry, material);
+    this.mesh.name = name;
+    this.mesh.castShadow = this.mesh.receiveShadow = true;
+    this.vertices = positions.length / 3;
+    this.indices = indices.length;
+  }
+  update() {}
+  dispose() { this.mesh.geometry.dispose(); }
+}
+
+const BATCHES = { Cradle: BaseBatch, Stems: StemBatch, Blossoms: OrganBatch };
+
 export function createVineRig(plan, material) {
   const group = new Group();
   group.name = `Vine_${plan.form}_${plan.seed}`;
-  const batches = { Stems: new StemBatch('Stems', plan, material), Blossoms: new OrganBatch('Blossoms', plan, material) };
-  for (const name of GROUP_NAMES) group.add(batches[name].mesh);
+  const names = groupNames(plan), batches = Object.fromEntries(names.map((name) => [name, new BATCHES[name](name, plan, material)]));
+  for (const name of names) group.add(batches[name].mesh);
   const radii = plan.organs.map((o) => o.radius);
   let current = -1, matureHeight = 1;
 
@@ -158,18 +179,19 @@ export function createVineRig(plan, material) {
     const g = clamp(Number.isFinite(growth) ? growth : 0);
     if (g === current) return;
     current = g;
-    for (const name of GROUP_NAMES) batches[name].update(g);
+    for (const name of names) batches[name].update(g);
   }
 
   function getStats() {
-    const { Stems, Blossoms } = batches;
+    const { Stems, Blossoms } = batches, sum = (key) => names.reduce((total, name) => total + batches[name][key], 0);
     return {
       growth: current,
       stems: Stems.visible, blossoms: Blossoms.born, unfolding: Blossoms.active,
-      triangles: (Stems.indices + Blossoms.indices) / 3,
-      vertices: Stems.vertices + Blossoms.vertices,
-      // Smallest and largest mature blossom, as a share of the mature height.
-      blossomSpan: radii.length ? [2 * Math.min(...radii) / matureHeight, 2 * Math.max(...radii) / matureHeight] : null,
+      triangles: sum('indices') / 3,
+      vertices: sum('vertices'),
+      // Smallest and largest mature blossom, in studio units.
+      blossomSpan: radii.length ? [2 * Math.min(...radii), 2 * Math.max(...radii)] : null,
+      matureHeight,
     };
   }
 
@@ -177,7 +199,7 @@ export function createVineRig(plan, material) {
   // [{ name, positions, normals, indices }] (empty groups are skipped).
   function snapshot() {
     const out = [];
-    for (const name of GROUP_NAMES) {
+    for (const name of names) {
       const batch = batches[name], nv = batch.vertices, ni = batch.indices;
       if (!ni) continue;
       const g = batch.mesh.geometry;
@@ -194,14 +216,14 @@ export function createVineRig(plan, material) {
   // Width, height and depth of what is visible now.
   function getSize() {
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
-    for (const name of GROUP_NAMES) {
+    for (const name of names) {
       const batch = batches[name], P = batch.mesh.geometry.attributes.position?.array, n = batch.vertices * 3;
       for (let i = 0; i < n; i++) { const k = i % 3, v = P[i]; if (v < min[k]) min[k] = v; if (v > max[k]) max[k] = v; }
     }
     return min[0] <= max[0] ? max.map((v, k) => v - min[k]) : null;
   }
   function dispose() {
-    for (const name of GROUP_NAMES) batches[name].dispose();
+    for (const name of names) batches[name].dispose();
     group.clear();
   }
 

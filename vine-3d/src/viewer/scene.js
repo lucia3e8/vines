@@ -12,6 +12,7 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createVineRig, buildSupportLines } from '../geo/buildVine.js';
+import { createReference, RING_TOP } from './reference.js';
 
 // Strictly one vine colour per mood; everything else is light and backdrop.
 export const MOODS = {
@@ -78,6 +79,12 @@ export function createStudio(container) {
   // The one and only vine material.
   const material = new MeshPhysicalMaterial({ metalness: 0, clearcoat: 0, envMap: softbox.texture });
 
+  // The AirTag and key ring shown inside the case, never part of an export.
+  const reference = createReference(softbox.texture, () => invalidate(true));
+  reference.group.visible = false;
+  scene.add(reference.group);
+  reference.loadStock().catch((error) => console.error('AirTag reference:', error));
+
   const key = new DirectionalLight('#ffffff', 3);
   key.castShadow = true;
   key.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
@@ -104,12 +111,20 @@ export function createStudio(container) {
   controls.autoRotateSpeed = 1.1;                              // one calm turn in about a minute
   controls.addEventListener('start', () => { tween = null; });
 
-  let rig = null, plan = null, mood = 'blush', supportVisible = false;
+  let rig = null, plan = null, mood = 'blush', supportVisible = false, referenceVisible = true, framedReference = false, lightYaw = 0;
   let dirty = true, tween = null, raf = 0, last = performance.now(), disposed = false;
   const invalidate = (shadows = false) => { dirty = true; if (shadows) renderer.shadowMap.needsUpdate = true; };
 
+  // A case hangs in the air and is turned in the hand: its lights follow the
+  // viewer around, so the steel back is lit exactly like the white front.
+  const handheld = () => Boolean(plan?.support.base);
+  const extent = () => {
+    const { min, max } = plan.bounds;
+    return reference.group.visible ? { min, max: [max[0], Math.max(max[1], RING_TOP), max[2]] } : { min, max };
+  };
+
   function corners(pad = 0) {
-    const { min, max } = plan.bounds, out = [];
+    const { min, max } = extent(), out = [];
     for (let i = 0; i < 8; i++) {
       out.push(new Vector3(
         i & 1 ? max[0] + pad : min[0] - pad, i & 2 ? max[1] + pad : min[1] - pad, i & 4 ? max[2] + pad : min[2] - pad));
@@ -120,15 +135,17 @@ export function createStudio(container) {
   // Fit the key light's orthographic shadow camera around the vine (and the
   // patch of floor its shadow lands on) so every texel is spent on relief.
   function fitLights() {
-    const { center, radius } = plan.bounds, c = new Vector3(...center), floorY = plan.support.floorY;
-    key.position.copy(c).addScaledVector(KEY_DIR, radius * 2.4 + 1);
+    const { min, max } = extent(), lo3 = new Vector3(...min), hi3 = new Vector3(...max);
+    const radius = lo3.distanceTo(hi3) / 2, c = lo3.add(hi3).multiplyScalar(0.5), floorY = plan.support.floorY;
+    const keyDir = KEY_DIR.clone().applyAxisAngle(UP, lightYaw), rimDir = RIM_DIR.clone().applyAxisAngle(UP, lightYaw);
+    key.position.copy(c).addScaledVector(keyDir, radius * 2.4 + 1);
     key.target.position.copy(c);
-    rim.position.copy(c).addScaledVector(RIM_DIR, radius * 2.4 + 1);
+    rim.position.copy(c).addScaledVector(rimDir, radius * 2.4 + 1);
     rim.target.position.copy(c);
     const points = corners(0.06);
     if (floorY != null) {
       for (const p of points.slice()) {
-        points.push(p.clone().addScaledVector(KEY_DIR, -(Math.max(p.y, floorY) - floorY) / KEY_DIR.y));
+        points.push(p.clone().addScaledVector(keyDir, -(Math.max(p.y, floorY) - floorY) / keyDir.y));
       }
     }
     const toLight = new Matrix4().lookAt(key.position, c, UP).invert();
@@ -143,6 +160,16 @@ export function createStudio(container) {
     const texel = Math.max(hi.x - lo.x, hi.y - lo.y) / SHADOW_MAP;
     key.shadow.bias = -0.12 * texel;
     key.shadow.normalBias = 1.6 * texel;
+  }
+
+  // Keep the handheld light rig on the viewer's side.
+  function followLight() {
+    const yaw = handheld() ? Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z) : 0;
+    const turn = Math.atan2(Math.sin(yaw - lightYaw), Math.cos(yaw - lightYaw));
+    if (Math.abs(turn) < 0.004) return;
+    lightYaw = yaw;
+    fitLights();
+    invalidate(true);
   }
 
   function buildGuide() {
@@ -202,8 +229,18 @@ export function createStudio(container) {
   function resetCamera(duration = 650) {
     if (!plan) return;
     const view = framing();
+    framedReference = reference.group.visible;
     if (camera.fov !== view.fov) { camera.fov = view.fov; camera.updateProjectionMatrix(); }
     moveCamera(view.position, view.target, duration);
+  }
+
+  // Half a turn around the piece, to look at its other face.
+  function flip(duration = 900) {
+    if (!plan) return;
+    const from = tween ? { position: tween.p1, target: tween.t1 } : { position: camera.position.clone(), target: controls.target.clone() };
+    const offset = from.position.clone().sub(from.target).applyAxisAngle(UP, Math.PI), end = from.target.clone().add(offset);
+    moveCamera(end, from.target, duration);
+    if (tween) { tween.orbit = true; tween.p0 = from.position; tween.t0 = from.target; }
   }
 
   function setCamera(position, target) {
@@ -214,11 +251,13 @@ export function createStudio(container) {
 
   function setVine(next, growth = 1) {
     const reframe = !plan || plan.form !== next.form, first = !plan;
+    if (reframe) lightYaw = 0;
     if (rig) { scene.remove(rig.group); rig.dispose(); }
     plan = next;
     rig = createVineRig(plan, material);
     scene.add(rig.group);
     rig.update(growth);
+    reference.group.visible = referenceVisible && handheld();
     fitLights();
     buildGuide();
     const floorY = plan.support.floorY, radius = plan.bounds.radius;
@@ -265,6 +304,16 @@ export function createStudio(container) {
     invalidate();
   }
 
+  function setReferenceVisible(visible) {
+    referenceVisible = Boolean(visible);
+    const shown = referenceVisible && handheld();
+    if (shown === reference.group.visible) return;
+    reference.group.visible = shown;
+    if (plan) fitLights();
+    if (shown && !framedReference) resetCamera();                  // the key ring would stick out of this view
+    invalidate(true);
+  }
+
   function setTurntable(on) {
     controls.autoRotate = Boolean(on);
     invalidate();
@@ -279,6 +328,7 @@ export function createStudio(container) {
   }
 
   function render() {
+    if (plan) followLight();
     renderer.render(scene, camera);
     dirty = false;
   }
@@ -290,12 +340,15 @@ export function createStudio(container) {
     last = now;
     if (tween) {
       const k = Math.min(1, (now - tween.start) / tween.duration), e = ease(k);
-      camera.position.lerpVectors(tween.p0, tween.p1, e);
       controls.target.lerpVectors(tween.t0, tween.t1, e);
+      if (tween.orbit) camera.position.copy(tween.p0).sub(tween.t0).applyAxisAngle(UP, Math.PI * e).add(tween.t0);
+      else camera.position.lerpVectors(tween.p0, tween.p1, e);
       if (k >= 1) tween = null;
       dirty = true;
     }
-    if (controls.update(dt) || dirty) render();
+    const moved = controls.update(dt);
+    followLight();
+    if (moved || dirty) render();
   }
 
   function getStats() {
@@ -324,6 +377,7 @@ export function createStudio(container) {
     observer.disconnect();
     controls.dispose();
     if (rig) { scene.remove(rig.group); rig.dispose(); rig = null; }
+    reference.dispose();
     floor.geometry.dispose(); floor.material.dispose();
     guide.geometry.dispose(); guide.material.dispose();
     material.dispose();
@@ -337,7 +391,7 @@ export function createStudio(container) {
   raf = requestAnimationFrame(frame);
 
   return {
-    canvas, setVine, setGrowth, setMood, setSupportVisible, setTurntable, resetCamera, setCamera,
+    canvas, setVine, setGrowth, setMood, setSupportVisible, setReferenceVisible, importReference: reference.importFile, setTurntable, resetCamera, flip, setCamera,
     getStats, getSize, getMaterial, snapshot, capture, resize, dispose,
   };
 }

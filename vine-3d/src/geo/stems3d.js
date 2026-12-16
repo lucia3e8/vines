@@ -4,6 +4,7 @@
 // grounded leaders stand on a flat flared foot.
 import { BufferGeometry, BufferAttribute } from 'three';
 import { clamp, smoothstep } from '../sim/math3d.js';
+import { TAPER } from '../sim/grow3d.js';
 import { MeshBuilder, ring, bridge, capStart, capEnd } from './mesh.js';
 
 const WOODY = new Set(['leader', 'lateral']);
@@ -26,18 +27,20 @@ function hardening(stem, d, growth, woody) {
 // Radius of the stem at arc distance d (ignoring the tip cap) at `growth`.
 export function stemRadius(stem, d, growth) {
   const woody = WOODY.has(stem.kind), s = d / stem.len, h = hardening(stem, d, growth, woody);
-  const taper = woody ? 1 - 0.36 * Math.pow(s, 1.3) : 1 - 0.14 * s;
+  const taper = woody ? 1 - (stem.taper ?? TAPER) * Math.pow(s, 1.3) : 1 - 0.14 * s;
   const flare = stem.grounded ? 1 + ROOT_FLARE * Math.exp(-((d / 0.11) ** 2)) : 1;
-  return stem.radius * taper * flare * (woody ? 0.46 + 0.54 * h : 0.6 + 0.4 * h);
+  // Vines rooted in a solid swell out of it from a blunt nose.
+  const nose = stem.rooted && d < stem.rooted ? 0.25 + 0.75 * Math.sqrt(1 - (1 - d / stem.rooted) ** 2) : 1;
+  return stem.radius * taper * flare * nose * (woody ? 0.46 + 0.54 * h : 0.6 + 0.4 * h);
 }
 
 // Thinnest printable width of a mature stem's shaft (across the flats of its
 // polygonal section and the valleys of its fluting; the pointed shoot apex,
-// which prints as a tip, is not counted).
+// which prints as a tip, and a nose sunk in a solid are not counted).
 export function shaftDiameter(stem) {
   const flats = Math.cos(Math.PI / SEGMENTS[stem.kind]);
   let least = Infinity;
-  for (let i = 0; i <= 12; i++) least = Math.min(least, stemRadius(stem, stem.len * i / 12, 1));
+  for (let i = stem.rooted ? 1 : 0; i <= 12; i++) least = Math.min(least, stemRadius(stem, stem.len * i / 12, 1));
   return 2 * flats * least * (FLUTED.has(stem.kind) ? 1 - FLUTE_DEPTH : 1);
 }
 
