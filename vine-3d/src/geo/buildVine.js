@@ -4,15 +4,14 @@
 //   const rig = createVineRig(plan, material);
 //   scene.add(rig.group); rig.update(growth);
 //
-// Group children: 'Stems', 'Tendrils', 'Leaves', 'Flowers', 'Buds' — all
-// sharing the one monochrome material.
+// Group children: 'Stems' and 'Blossoms', sharing the one monochrome material.
 import { BufferGeometry, BufferAttribute, Group, Mesh, DynamicDrawUsage, Sphere, Box3, Vector3 } from 'three';
 import { clamp } from '../sim/math3d.js';
 import { MeshBuilder } from './mesh.js';
-import { mergeStems, isTendril } from './stems3d.js';
-import { organGenerator, organGroup } from './organs3d.js';
+import { mergeStems } from './stems3d.js';
+import { buildOrgan } from './organs3d.js';
 
-export const GROUP_NAMES = ['Stems', 'Tendrils', 'Leaves', 'Flowers', 'Buds'];
+export const GROUP_NAMES = ['Stems', 'Blossoms'];
 const UNFURL_STEPS = 256;      // unfurl quantization: 0 = unborn, UNFURL_STEPS = mature
 
 function bounded(geometry, plan) {
@@ -24,9 +23,9 @@ function bounded(geometry, plan) {
 
 // Merged stem tubes, rebuilt on every change into capacity-managed buffers.
 class StemBatch {
-  constructor(name, plan, material, pick) {
+  constructor(name, plan, material) {
     this.plan = plan;
-    this.stems = plan.stems.filter(pick);
+    this.stems = plan.stems;
     this.builder = new MeshBuilder();
     this.mesh = new Mesh(new BufferGeometry(), material);
     this.mesh.name = name;
@@ -67,20 +66,18 @@ class StemBatch {
   dispose() { this.mesh.geometry.dispose(); }
 }
 
-// All organs of one group in a single merged geometry. Each organ owns a
+// All blossoms in a single merged geometry. Each one owns a
 // fixed slot (its topology never changes); organs are ordered by birth, so
 // the born ones are always a prefix and the draw range simply grows.
 class OrganBatch {
-  constructor(name, plan, material, scratch) {
-    this.organs = plan.organs.filter((o) => organGroup(o) === name);   // plan.organs is sorted by birth
-    this.scratch = scratch;
+  constructor(name, plan, material) {
+    const scratch = this.scratch = new MeshBuilder();
+    this.organs = plan.organs;                                    // sorted by birth
     this.slots = [];
     let nv = 0, ni = 0;
     const parts = [];
     for (const organ of this.organs) {
-      scratch.reset();
-      organGenerator(organ)(scratch, organ, 1);
-      scratch.computeNormals();
+      buildOrgan(organ, 1, scratch);
       const slot = { v0: nv, vn: scratch.nv, i0: ni, in: scratch.ni, q: UNFURL_STEPS };
       this.slots.push(slot);
       parts.push({ pos: scratch.pos.slice(0, scratch.nv * 3), nrm: scratch.nrm.slice(0, scratch.nv * 3), idx: scratch.idx.slice(0, scratch.ni) });
@@ -127,10 +124,8 @@ class OrganBatch {
       const q = Math.max(1, Math.round(t * UNFURL_STEPS)), slot = this.slots[k];
       if (q < UNFURL_STEPS) active++;
       if (q === slot.q) continue;                                 // mature or unchanged: untouched
-      const s = this.scratch.reset();
-      organGenerator(o)(s, o, q / UNFURL_STEPS);
-      s.computeNormals();
-      if (s.nv !== slot.vn || s.ni !== slot.in) throw new Error(`Organ ${o.seed} changed topology while unfurling`);
+      const s = buildOrgan(o, q / UNFURL_STEPS, this.scratch);
+      if (s.nv !== slot.vn || s.ni !== slot.in) throw new Error(`Blossom ${o.seed} changed topology while unfurling`);
       this.place(slot, o, s.pos, s.nrm);
       slot.q = q;
       position.addUpdateRange(slot.v0 * 3, slot.vn * 3);
@@ -153,17 +148,11 @@ class OrganBatch {
 
 export function createVineRig(plan, material) {
   const group = new Group();
-  group.name = `Vine_${plan.species}_${plan.form}_${plan.seed}`;
-  const scratch = new MeshBuilder();
-  const batches = {
-    Stems: new StemBatch('Stems', plan, material, (s) => !isTendril(s)),
-    Tendrils: new StemBatch('Tendrils', plan, material, isTendril),
-    Leaves: new OrganBatch('Leaves', plan, material, scratch),
-    Flowers: new OrganBatch('Flowers', plan, material, scratch),
-    Buds: new OrganBatch('Buds', plan, material, scratch),
-  };
+  group.name = `Vine_${plan.form}_${plan.seed}`;
+  const batches = { Stems: new StemBatch('Stems', plan, material), Blossoms: new OrganBatch('Blossoms', plan, material) };
   for (const name of GROUP_NAMES) group.add(batches[name].mesh);
-  let current = -1;
+  const radii = plan.organs.map((o) => o.radius);
+  let current = -1, matureHeight = 1;
 
   function update(growth) {
     const g = clamp(Number.isFinite(growth) ? growth : 0);
@@ -173,16 +162,14 @@ export function createVineRig(plan, material) {
   }
 
   function getStats() {
-    const { Stems, Tendrils, Leaves, Flowers, Buds } = batches;
-    const indices = GROUP_NAMES.reduce((sum, name) => sum + batches[name].indices, 0);
+    const { Stems, Blossoms } = batches;
     return {
       growth: current,
-      stems: Stems.visible + Tendrils.visible, tendrils: Tendrils.visible,
-      organs: Leaves.born + Flowers.born + Buds.born,
-      leaves: Leaves.born, flowers: Flowers.born, buds: Buds.born,
-      unfolding: Leaves.active + Flowers.active + Buds.active,
-      triangles: indices / 3,
-      vertices: GROUP_NAMES.reduce((sum, name) => sum + batches[name].vertices, 0),
+      stems: Stems.visible, blossoms: Blossoms.born, unfolding: Blossoms.active,
+      triangles: (Stems.indices + Blossoms.indices) / 3,
+      vertices: Stems.vertices + Blossoms.vertices,
+      // Smallest and largest mature blossom, as a share of the mature height.
+      blossomSpan: radii.length ? [2 * Math.min(...radii) / matureHeight, 2 * Math.max(...radii) / matureHeight] : null,
     };
   }
 
@@ -213,12 +200,13 @@ export function createVineRig(plan, material) {
     }
     return min[0] <= max[0] ? max.map((v, k) => v - min[k]) : null;
   }
-
   function dispose() {
     for (const name of GROUP_NAMES) batches[name].dispose();
     group.clear();
   }
 
+  update(1);
+  matureHeight = getSize()?.[1] ?? 1;
   update(0);
   return { group, plan, update, getStats, getSize, snapshot, dispose };
 }

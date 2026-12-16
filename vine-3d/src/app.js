@@ -1,37 +1,27 @@
-// Underleaf 3D fieldbook: specimen, form, mood and seed controls, growth
+// Underleaf 3D fieldbook: form, mood and seed controls, growth
 // playback, mesh readout, method dialog and model export.
-import { grow3d, speciesNames } from './sim/grow3d.js';
+import { grow3d } from './sim/grow3d.js';
 import { formNames } from './sim/armatures.js';
-import { outlines, smoothOutline } from './geo/contours.js';
 import { createStudio, moodNames } from './viewer/scene.js';
 import { exportModel, FORMATS } from './viewer/exporters.js';
 import { PRINT_HEIGHT_MM } from './geo/serialize.js';
 
-const studies = {
-  ivy: {
-    name: 'Common ivy', latin: 'Hedera helix', figure: '01',
-    note: 'Fleshy five-lobed leaves overlap along stout stems, each with a sunken channel over every vein, a keeled underside and a rounded rim. About half the nodes carry an umbel: a tight dome of nine to thirteen five-faceted berries set shoulder to shoulder.',
-  },
-  pea: {
-    name: 'Sweet pea', latin: 'Lathyrus odoratus', figure: '02',
-    note: 'Thick banners, plump wings and a solid keel crowd together in clusters of two to four blossoms with a fat bud or two. The paired leaflets are as full as a jade plant’s, and the tendrils wind into short ceramic scrolls that stay close to the shoot.',
-  },
-  bell: {
-    name: 'Cathedral bells', latin: 'Cobaea scandens', figure: '03',
-    note: 'Thick-walled bells hang in short clusters, carved with five deep flutes and finished with a rolled, scalloped lip. A star of five fleshy sepals caps each one, and a stout five-lobed crown sits in the shadowed throat. The serrated leaves are plump and deeply grooved.',
-  },
+const forms = {
+  wrap: { name: 'Wrap', figure: '01', note: 'Four vines wind around a rounded pillow, two in each direction, and graft wherever they cross. Blossoms cover every side but the flat underside it stands on.' },
+  column: { name: 'Column', figure: '02', note: 'The same counter-wound lattice stood on end. It rises from four flared feet and draws together into a rounded crown, with flowers all the way around.' },
+  arch: { name: 'Arch', figure: '03', note: 'Each leg is a pair of twined vines. The two legs run past each other across the crown and fuse, so the whole arch prints as one connected piece.' },
+  sprig: { name: 'Sprig', figure: '04', note: 'A single cutting with stubby side branches. Use it to study the dimpled centers and rounded rims up close, or to watch a star-shaped bud open.' },
 };
-const formLabels = { column: 'Column', arch: 'Arch', sprig: 'Sprig' };
 const method = [
-  ['One color', 'Stems, leaves, tendrils and flowers all share a single matte material. There are no textures and no painted veins, so every detail you can read comes from the silhouette, the relief and the shadows it casts.'],
-  ['Bishop frames', 'Each stem is a smooth curve resampled by arc length. A reference frame is carried along it by parallel transport, turning only as much as the curve does, so the swept tubes never twist and each leaf leaves its node at a steady angle.'],
-  ['Close packing', 'Before anything grows, each leaf and flower reserves the compact inner core of its mature form. Cores never overlap, but rims and petals may touch and lean on each other, so the clusters hold together in print. A crowded organ first turns on its stalk, then shrinks, and only then stays dormant, which is why nothing pops in or out during growth.'],
-  ['Unfolding', 'Leaves are born folded along the midrib and open in fold angle, arch and breadth as they age. Tendrils extend before they wind, bells peel back their lips, and the pea banner lifts and reflexes.'],
-  ['Succulent shells', 'Every organ is a closed solid with a gently cupped upper face, a deep keeled belly and a rounded rim that never thins to a knife edge. Stems are capped at both ends, and the leaders of the column and arch stand on flat flared feet.'],
-  ['Print and export', 'The buttons save exactly the growth stage on the plate. STL is scaled to 120 mm tall in millimeters and stands upright with Z up, its feet flat on the bed, ready for Bambu Studio, PrusaSlicer or Cura. GLB stays Y-up and keeps the named groups and the single material, and OBJ opens almost anywhere.'],
+  ['One flower', 'Every organ is the same five-petaled star blossom: plump pointed petals, crisp sinuses cut halfway in, a rounded rim and a sunken dimple at the center. There are no leaves or tendrils. Only size, cup, tilt and turn vary.'],
+  ['One color', 'Vines and flowers share a single frosted material with no textures, so every detail you can read comes from the silhouette, the relief and the shadows it casts.'],
+  ['Four sizes', 'The largest blossoms are placed first and stand proudest on short stout stalks. Medium, small and baby blossoms then go wherever the blanket is still most open, sitting closer to the vine.'],
+  ['Shingling', 'Each blossom reserves only a thin core disk about half its width. Cores never touch, so the dimples stay distinct, while the outer petals are free to overlap. Places are settled before anything grows, so nothing pops in or out.'],
+  ['Unfolding', 'A blossom starts as a closed five-lobed bud with its petals folded steeply over the center, then swells and opens into its wide face. It appears only once its stalk has arrived.'],
+  ['Print and export', 'The buttons save exactly the growth stage on the plate. STL is scaled to 120 mm tall in millimeters with Z up, ready for Bambu Studio, PrusaSlicer or Cura. The wrap, column and arch stand flat on the bed. The sprig has no foot, so print it with supports. GLB stays Y-up and keeps the single material, and OBJ opens almost anywhere.'],
 ];
 
-const DEFAULTS = { species: 'ivy', form: 'arch', mood: 'alabaster', growth: 100, seed: 7, support: false, turntable: false, speed: 1 };
+const DEFAULTS = { form: 'wrap', mood: 'blush', growth: 100, seed: 7, support: false, turntable: false, speed: 1 };
 const DURATION = 15000;                                        // ms for 0 → 100% at 1×
 const $ = (id) => document.getElementById(id);
 const icon = (id) => `<svg aria-hidden="true"><use href="#i-${id}"/></svg>`;
@@ -40,7 +30,6 @@ const count = new Intl.NumberFormat('en-US');
 
 function sanitize(patch, base) {
   const next = { ...base };
-  if (speciesNames.includes(patch.species)) next.species = patch.species;
   if (formNames.includes(patch.form)) next.form = patch.form;
   if (moodNames.includes(patch.mood)) next.mood = patch.mood;
   if (patch.growth != null && patch.growth !== '' && Number.isFinite(Number(patch.growth))) next.growth = clampPct(Number(patch.growth));
@@ -58,30 +47,12 @@ const slider = $('age');
 let studio = null, animation = 0, expanded = false, urlTimer = 0;
 
 // ---- Static markup ----------------------------------------------------------
-const blade = (key) => smoothOutline(outlines[key], 8).map(([u, v], i) => `${i ? 'L' : 'M'}${u.toFixed(3)} ${v.toFixed(3)}`).join('') + 'Z';
-// Sweet pea reads by its habit, not its leaflet: a rachis carrying one pair
-// of leaflets and running on into a tendril that coils one and a half turns.
-function peaThumb() {
-  const coil = Array.from({ length: 49 }, (_, i) => {
-    const t = i / 48, a = 3.98 + 9.6 * t, r = 0.235 - 0.185 * t;
-    return `L${(0.5 + r * Math.cos(a)).toFixed(3)} ${(-0.3 + r * Math.sin(a)).toFixed(3)}`;
-  }).join('');
-  return `<path class="stalk" d="M-.74 .68Q-.4 .4 -.12 .1"/><path class="tendril" d="M-.12 .1C.03 -.04 .2 -.34 .343 -.475${coil}"/>`
-    + `<path transform="translate(-.12 .1) rotate(-120) scale(.6)" d="${blade('pea')}"/><path transform="translate(-.12 .1) rotate(34) scale(.6)" d="${blade('pea')}"/>`;
-}
-const thumb = (key) => (key === 'pea' ? peaThumb() : `<path transform="rotate(-52) translate(-0.47 0)" d="${blade(key)}"/>`);
-for (const [key, study] of Object.entries(studies)) {
-  const button = document.createElement('button');
-  button.className = 'species';
-  button.dataset.species = key;
-  button.innerHTML = `<span class="thumb"><svg viewBox="-0.84 -0.73 1.68 1.46" aria-hidden="true">${thumb(key)}</svg></span><span><strong>${study.name}</strong><i class="latin">${study.latin}</i></span><span class="indicator">${icon('check')}</span>`;
-  $('speciesList').append(button);
-
-  const note = document.createElement('article');
-  note.className = 'note';
-  note.dataset.species = key;
-  note.innerHTML = `<span class="fig">Fig. ${study.figure} · ${study.name}</span><h3>${study.latin}</h3><p>${study.note}</p>`;
-  $('noteList').append(note);
+for (const [key, { name, figure, note }] of Object.entries(forms)) {
+  const article = document.createElement('article');
+  article.className = 'note';
+  article.dataset.form = key;
+  article.innerHTML = `<span class="fig">Fig. ${figure}</span><h3>${name}</h3><p>${note}</p>`;
+  $('noteList').append(article);
 }
 $('methodCopy').innerHTML = method.map(([title, text]) => `<h3>${title}</h3><p>${text}</p>`).join('');
 
@@ -94,7 +65,8 @@ function updateReadout() {
   if (!studio) return;
   const stats = studio.getStats();
   $('statStems').textContent = count.format(stats.stems);
-  $('statOrgans').textContent = count.format(stats.organs);
+  $('statBlossoms').textContent = count.format(stats.blossoms);
+  $('statSizes').textContent = stats.blossomSpan ? `${stats.blossomSpan.map((v) => Math.round(v * PRINT_HEIGHT_MM)).join('–')} mm` : '–';
   $('statTriangles').textContent = count.format(stats.triangles);
 }
 
@@ -130,16 +102,13 @@ function syncGrowth() {
 }
 
 function syncStudy() {
-  const study = studies[state.species];
-  $('figure').textContent = `Fig. ${study.figure} · ${formLabels[state.form]}`;
-  $('plateTitle').textContent = study.name;
-  $('plateLatin').textContent = study.latin;
-  studio?.canvas.setAttribute('aria-label', `${study.name} grown as a ${state.form}, ${Math.round(state.growth)}% grown, in ${state.mood}`);
-  press($('speciesList'), 'species', state.species);
+  const { name, figure } = forms[state.form];
+  $('figure').textContent = `Fig. ${figure} · ${name}`;
+  studio?.canvas.setAttribute('aria-label', `Star blossoms on vines grown as a ${state.form}, ${Math.round(state.growth)}% grown, in ${state.mood}`);
   press($('forms'), 'form', state.form);
   press($('moods'), 'mood', state.mood);
   press($('speeds'), 'speed', state.speed);
-  for (const note of $('noteList').children) note.dataset.current = String(note.dataset.species === state.species);
+  for (const note of $('noteList').children) note.dataset.current = String(note.dataset.form === state.form);
   $('plate').dataset.mood = state.mood;
   $('seedOut').textContent = state.seed;
   $('resetSeed').disabled = state.seed === DEFAULTS.seed;
@@ -154,7 +123,7 @@ function writeUrl() {
   clearTimeout(urlTimer);
   urlTimer = setTimeout(() => {
     const url = new URL(location.href);
-    for (const key of ['species', 'form', 'mood', 'growth', 'seed']) {
+    for (const key of ['form', 'mood', 'growth', 'seed']) {
       const value = key === 'growth' ? Math.round(state.growth) : state[key];
       if (value === DEFAULTS[key]) url.searchParams.delete(key);
       else url.searchParams.set(key, value);
@@ -166,12 +135,12 @@ function writeUrl() {
 // ---- State changes ----------------------------------------------------------
 function setState(patch = {}) {
   const next = sanitize(patch, state);
-  const regrow = next.species !== state.species || next.form !== state.form || next.seed !== state.seed;
+  const regrow = next.form !== state.form || next.seed !== state.seed;
   const moodChanged = next.mood !== state.mood, growthChanged = next.growth !== state.growth;
   Object.assign(state, next);
   if (studio) {
     if (moodChanged) studio.setMood(state.mood);
-    if (regrow) studio.setVine(grow3d(state.species, state.form, state.seed), state.growth / 100);
+    if (regrow) studio.setVine(grow3d(state.form, state.seed), state.growth / 100);
     studio.setSupportVisible(state.support);
     studio.setTurntable(state.turntable);
   }
@@ -216,7 +185,6 @@ function choose(container, attribute, key, cast = String) {
     if (button) setState({ [key]: cast(button.dataset[attribute]) });
   });
 }
-choose($('speciesList'), 'species', 'species');
 choose($('forms'), 'form', 'form');
 choose($('moods'), 'mood', 'mood');
 choose($('speeds'), 'speed', 'speed', Number);
@@ -277,7 +245,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) stop(
 try {
   studio = createStudio($('stage'));
   studio.setMood(state.mood);
-  studio.setVine(grow3d(state.species, state.form, state.seed), state.growth / 100);
+  studio.setVine(grow3d(state.form, state.seed), state.growth / 100);
   studio.setSupportVisible(state.support);
   studio.setTurntable(state.turntable);
 } catch (error) {

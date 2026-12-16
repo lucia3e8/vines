@@ -1,148 +1,127 @@
-// 3D volumetric spacing solver. Solved once for the whole growth cycle: every
-// organ reserves its mature oriented box up front, so nothing pops or is
-// evicted while a neighbour unfolds. Organs stay rooted at their petiole tip.
+// Layered blossom packing, solved once for the whole growth cycle: every
+// blossom reserves its mature place up front, so nothing pops or is evicted
+// while a neighbour opens.
 //
-// Close packing: only a compact inner core of each organ is reserved, so plump
-// rims, petals and bellies kiss and buttress each other (which is what makes
-// the bouquet printable) while the cores never sink into one another.
+// Only a tight inner core (a thin disk about half as wide as the flower) is
+// reserved. Outer petals are free to overlap and shingle, while the cores, and
+// with them the dimpled centers, stay apart. The largest blossoms are dealt
+// first; each smaller tier then goes wherever the blanket is still most open.
 //
-// Organ local frame: (forward, right, up) with forward x right = up.
-import { sub, madd, dot, length, rotate, clamp } from './math3d.js';
+// A blossom { pos, forward, right, up, radius } is rooted at `pos`, the tip of
+// its stalk inside the receptacle, and faces `forward`.
+import { madd, dot, sub, dist, length, normalize } from './math3d.js';
 
-// Placement order by [kind][rank]: every node's lead blooms, then its lead
-// leaves and bud, and only then the supporting blooms and foliage.
-const PRIORITY = { flower: [6, 6, 3, 3], umbel: [6], leaf: [5, 2], bud: [4, 1] };
-const priority = (o) => PRIORITY[o.kind][o.rank ?? 0];
-const SCALES = [1, 0.88, 0.77];
-const LEAD_SCALES = [...SCALES, 0.68, 0.6];      // a node's lead bloom tries hardest to fit
-export const CORE = { flower: 0.73, umbel: 0.78, bud: 0.74, leaf: 0.72 };
-// [yaw, pitch, roll] in radians: about up, right and forward at the anchor.
-const TURNS = [
-  [0, 0, 0], [0.28, 0, 0], [-0.28, 0, 0], [0, 0.26, 0], [0, -0.26, 0],
-  [0.5, 0.12, 0.2], [-0.5, 0.12, -0.2], [0, 0.5, 0], [0, 0, 0.45], [0, 0, -0.45],
-  [0.8, 0, 0], [-0.8, 0, 0], [0.4, -0.4, 0], [-0.4, -0.4, 0],
-  [0, -0.6, 0], [0.5, 0.5, 0], [-0.5, 0.5, 0], [1.1, 0, 0], [-1.1, 0, 0],
-];
-// Mature extents: forward [u0, u1] x length, half-width v x width, and normal
-// [w0, w1] x length. Omitted w means radially symmetric about forward.
-const EXTENTS = {
-  'ivy:leaf': [-0.17, 1.04, 0.52, -0.16, 0.2],
-  'pea:leaf': [-0.05, 1.05, 0.55, -0.18, 0.14],
-  'bell:leaf': [-0.15, 1.03, 0.54, -0.2, 0.16],
-  'pea:flower': [-0.13, 0.66, 0.52, -0.25, 0.76],
-  'bell:flower': [-0.14, 1.02, 0.59],
-  umbel: [-0.01, 0.97, 0.53],
-  bud: [-0.06, 1, 0.54],
-};
+// In units of the blossom's outer radius: the core disk (its height along
+// `forward`, radius and half thickness) and the mature extents.
+export const CORE = { at: 0.22, radius: 0.5, half: 0.1 };
+export const EXTENTS = { back: -0.3, front: 0.78, side: 1.06 };
+const CENTERS = 0.46;        // least center distance, as a share of both radii together
 
-export function organExtents(o) {
-  const [u0, u1, v, w0, w1] = EXTENTS[`${o.species}:${o.kind}`] ?? EXTENTS[o.kind] ?? EXTENTS.bud;
-  const half = v * o.width;
-  return w0 === undefined
-    ? { u0: u0 * o.length, u1: u1 * o.length, v: half, w0: -half, w1: half }
-    : { u0: u0 * o.length, u1: u1 * o.length, v: half, w0: w0 * o.length, w1: w1 * o.length };
+export const coreOf = (o, k = 1) => ({
+  c: madd(o.pos, o.forward, CORE.at * o.radius), f: o.forward, r: CORE.radius * o.radius * k, h: CORE.half * o.radius * k,
+});
+
+// Half-width of a cylinder along the unit axis n.
+const support = (c, n) => { const k = Math.abs(dot(c.f, n)); return c.h * k + c.r * Math.sqrt(Math.max(0, 1 - k * k)); };
+
+// Cylinders are disjoint if any axis separates them. Testing only the natural
+// candidates can call a near miss a hit, never the reverse.
+export function coresIntersect(a, b) {
+  const d = sub(b.c, a.c), l = length(d);
+  if (l > Math.hypot(a.r, a.h) + Math.hypot(b.r, b.h)) return false;
+  if (l < 1e-9) return true;
+  const axes = [a.f, b.f, normalize(d)];
+  for (const f of [a.f, b.f]) {
+    const p = madd(d, f, -dot(d, f));
+    if (length(p) > 1e-6) axes.push(normalize(p));
+  }
+  return !axes.some((n) => Math.abs(dot(d, n)) > support(a, n) + support(b, n));
 }
 
-// The organ's mature box: full extents by default, or its inner `core`.
-export function organOBB(o, gap = 0, core = 1) {
-  const { u0, u1, v, w0, w1 } = organExtents(o), g = gap / 2;
-  const e = [(u1 - u0) / 2 * core + g, v * core + g, (w1 - w0) / 2 * core + g];
-  return {
-    c: madd(madd(o.pos, o.forward, (u0 + u1) / 2), o.up, (w0 + w1) / 2),
-    axes: [o.forward, o.right, o.up], e, radius: length(e),
-  };
+// Lowest and highest coordinate of a mature blossom along axis k.
+export function blossomSpan(o, k) {
+  const n = o.forward[k], side = EXTENTS.side * Math.sqrt(Math.max(0, 1 - n * n)) * o.radius;
+  // The back is the narrow receptacle; the petals start at the stalk tip.
+  const ends = [0.05 * o.radius * n, EXTENTS.front * o.radius * n];
+  const back = EXTENTS.back * o.radius * n, narrow = 0.3 * side;
+  return [o.pos[k] + Math.min(ends[0] - side, ends[1] - side, back - narrow), o.pos[k] + Math.max(ends[0] + side, ends[1] + side, back + narrow)];
 }
 
-export function obbCorners(box) {
-  const out = [];
-  for (const i of [-1, 1]) for (const j of [-1, 1]) for (const k of [-1, 1]) {
-    out.push(madd(madd(madd(box.c, box.axes[0], i * box.e[0]), box.axes[1], j * box.e[1]), box.axes[2], k * box.e[2]));
+// Uniform hash grid of wood samples { p, r }.
+class Grid {
+  constructor(cell = 0.3) { this.cell = cell; this.map = new Map(); }
+  key(i, j, k) { return (i + 512) * 1048576 + (j + 512) * 1024 + k + 512; }
+  add(p, r) {
+    const [i, j, k] = p.map((v) => Math.floor(v / this.cell)), key = this.key(i, j, k);
+    if (!this.map.has(key)) this.map.set(key, []);
+    this.map.get(key).push({ p, r });
   }
-  return out;
-}
-
-// Exact OBB overlap by the separating axis theorem: 3 + 3 face normals and
-// the 9 edge cross products.
-export function obbIntersect(a, b) {
-  const R = [[], [], []], A = [[], [], []];
-  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
-    R[i][j] = dot(a.axes[i], b.axes[j]);
-    A[i][j] = Math.abs(R[i][j]) + 1e-9;
-  }
-  const d = sub(b.c, a.c), t = [dot(d, a.axes[0]), dot(d, a.axes[1]), dot(d, a.axes[2])];
-  for (let i = 0; i < 3; i++) {
-    if (Math.abs(t[i]) > a.e[i] + b.e[0] * A[i][0] + b.e[1] * A[i][1] + b.e[2] * A[i][2]) return false;
-  }
-  for (let j = 0; j < 3; j++) {
-    if (Math.abs(t[0] * R[0][j] + t[1] * R[1][j] + t[2] * R[2][j]) > a.e[0] * A[0][j] + a.e[1] * A[1][j] + a.e[2] * A[2][j] + b.e[j]) return false;
-  }
-  for (let i = 0; i < 3; i++) {
-    const i1 = (i + 1) % 3, i2 = (i + 2) % 3;
-    for (let j = 0; j < 3; j++) {
-      const j1 = (j + 1) % 3, j2 = (j + 2) % 3;
-      const ra = a.e[i1] * A[i2][j] + a.e[i2] * A[i1][j];
-      const rb = b.e[j1] * A[i][j2] + b.e[j2] * A[i][j1];
-      if (Math.abs(t[i2] * R[i1][j] - t[i1] * R[i2][j]) > ra + rb) return false;
+  some(p, reach, test) {
+    const lo = p.map((v) => Math.floor((v - reach) / this.cell)), hi = p.map((v) => Math.floor((v + reach) / this.cell));
+    for (let i = lo[0]; i <= hi[0]; i++) for (let j = lo[1]; j <= hi[1]; j++) for (let k = lo[2]; k <= hi[2]; k++) {
+      const bucket = this.map.get(this.key(i, j, k));
+      if (bucket && bucket.some(test)) return true;
     }
+    return false;
   }
-  return true;
 }
 
-export function segmentDistance(p, a, b) {
-  const ab = sub(b, a), l2 = dot(ab, ab);
-  const t = l2 > 0 ? clamp(dot(sub(p, a), ab) / l2) : 0;
-  return length(sub(p, madd(a, ab, t)));
+// Would wood at p stand in front of, or pierce, the face of blossom o?
+function piercesFace(o, p, r, within) {
+  const d = sub(p, o.pos), x = dot(d, o.forward), away = Math.sqrt(Math.max(0, dot(d, d) - x * x));
+  return away < within * o.radius + r && x + r > (0.14 + 0.26 * away / o.radius) * o.radius && x - r < 1.4 * o.radius;
 }
 
-// Turned and scaled about the stalk tip (`joint`), which stays sunk into the
-// organ by `socket` of its length whatever the pose.
-function posed(o, fraction, [yaw, pitch, roll]) {
-  let { forward, right, up } = o;
-  if (yaw) { forward = rotate(forward, up, yaw); right = rotate(right, up, yaw); }
-  if (pitch) { forward = rotate(forward, right, pitch); up = rotate(up, right, pitch); }
-  if (roll) { right = rotate(right, forward, roll); up = rotate(up, forward, roll); }
-  const size = o.length * fraction;
-  return { ...o, pos: madd(o.joint, forward, -o.socket * size), forward, right, up, length: size, width: o.width * fraction, scale: fraction };
-}
+// tiers:   [{ name, radii: descending, sites: [{ joint, ... }] }], largest tier first
+// poses:   (site, radius, tier) -> candidate blossoms, the preferred pose first;
+//          each has a `stalk` polyline and `stalkRadius`
+// wood:    [{ p, r }] samples of the vines
+// Returns the accepted candidates. Sites are tried most open first.
+export function packBlossoms(tiers, poses, { wood = [], floorY = null, supportDistance = null } = {}) {
+  const accepted = [], cores = [], grid = new Grid();
+  for (const { p, r } of wood) grid.add(p, r);
 
-// drafts: [{ seed, kind, species, joint, socket, forward, right, up, length, width, anchor?, rank? }]
-// (rank 0 leads its cluster, higher ranks fill in).
-// capsules: primary stem segments [{ a, b, r }]. Returns the accepted organs
-// (possibly reduced or slightly re-aimed); crowded nodes stay dormant.
-export function spaceOrgans3d(drafts, { gap = -0.018, capsules = [], floorY = null, supportDistance = null } = {}) {
-  const ordered = [...drafts].sort((a, b) =>
-    priority(b) - priority(a) || (a.rank ?? 0) - (b.rank ?? 0) || b.length - a.length || a.seed - b.seed);
-  const accepted = [], reserved = [];
-  for (const node of ordered) {
-    const reach = 1.6 * Math.max(node.length, node.width), core = CORE[node.kind];
-    const anchor = node.anchor ?? node.joint;
-    // Stem segments near the organ, minus the stretch it is attached to.
-    const stems = capsules.filter((c) =>
-      segmentDistance(node.joint, c.a, c.b) < reach + c.r &&
-      segmentDistance(anchor, c.a, c.b) > Math.max(0.07, 2.5 * c.r));
-    const neighbours = reserved.filter((box) => length(sub(box.c, node.joint)) < reach + box.radius);
-    search: for (const fraction of priority(node) === 6 && !node.rank ? LEAD_SCALES : SCALES) {
-      for (const turn of TURNS) {
-        const candidate = posed(node, fraction, turn), box = organOBB(candidate, gap * fraction, core);
-        // A blade may lie right against a stem; rounder organs keep off it.
-        const clear = node.kind === 'leaf' ? box.e[2] : 0.3 * Math.min(box.e[0], box.e[1]);
-        if (supportDistance && supportDistance(box.c) < clear) continue;
-        if (floorY !== null && obbCorners(organOBB(candidate)).some((p) => p[1] < floorY)) continue;
-        if (stems.some((c) => segmentDistance(box.c, c.a, c.b) < c.r + clear)) continue;
-        if (neighbours.some((other) =>
-          length(sub(other.c, box.c)) < other.radius + box.radius && obbIntersect(box, other))) continue;
-        accepted.push(candidate);
-        reserved.push(box);
-        break search;
+  const fits = (o) => {
+    if (floorY !== null && blossomSpan(o, 1)[0] < floorY + 0.004) return false;
+    const core = coreOf(o);
+    if (supportDistance && supportDistance(core.c) < 0) return false;
+    for (let i = 0; i < accepted.length; i++) {
+      const other = accepted[i], d = dist(other.pos, o.pos), sum = other.radius + o.radius;
+      if (d < CENTERS * sum) return false;
+      if (d > 1.2 * sum) continue;
+      if (coresIntersect(core, cores[i])) return false;
+      if (o.stalk.some((p) => piercesFace(other, p, o.stalkRadius, 0.62))) return false;
+    }
+    return !grid.some(o.pos, 1.3 * o.radius, ({ p, r }) => piercesFace(o, p, r, 0.86));
+  };
+  const openness = (site, o) => dist(site.joint, o.pos) - 0.75 * o.radius;
+
+  for (const tier of tiers) {
+    const pool = tier.sites.map((site) => ({ site, open: Infinity, failed: Infinity }));
+    for (const entry of pool) for (const o of accepted) entry.open = Math.min(entry.open, openness(entry.site, o));
+    for (const radius of tier.radii) {
+      let placed = null;
+      const tried = new Set();
+      while (!placed) {
+        let best = null, score = -Infinity;
+        for (const entry of pool) {
+          // A site too cramped for one size is worth another look only once
+          // the blossoms have become clearly smaller.
+          if (tried.has(entry) || radius > 0.9 * entry.failed) continue;
+          const s = Math.min(entry.open, 1) + entry.site.whim;
+          if (s > score) { score = s; best = entry; }
+        }
+        if (!best) break;
+        tried.add(best);
+        placed = poses(best.site, radius, tier).find(fits) ?? null;
+        if (!placed) best.failed = radius; else pool.splice(pool.indexOf(best), 1);
       }
+      if (!placed) continue;
+      accepted.push(placed);
+      cores.push(coreOf(placed));
+      for (const p of placed.stalk) grid.add(p, placed.stalkRadius);
+      for (const entry of pool) entry.open = Math.min(entry.open, openness(entry.site, placed));
     }
   }
   return accepted;
-}
-
-// A stalk that `bears` organs survives only while at least one of them does,
-// so a dormant node never leaves an empty petiole behind.
-export function pruneOrphans(stems, organs) {
-  const living = new Set(organs.map((o) => o.seed));
-  return stems.filter((s) => !s.bears || s.bears.some((seed) => living.has(seed)));
 }

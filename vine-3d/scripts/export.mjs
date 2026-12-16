@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Headless export of one growth stage:
-//   node scripts/export.mjs --species ivy --form column --growth 0.8 --seed 3 --out vine.stl --height-mm 120
+//   node scripts/export.mjs --form wrap --growth 0.8 --seed 3 --out vine.stl --height-mm 120
 // The extension of --out picks the format: .glb | .stl | .obj
 // STL is always physical: --height-mm tall (default 120), Z-up and standing on
 // z = 0 as slicers expect, or on y = 0 with --up y. GLB and OBJ keep
@@ -8,7 +8,7 @@
 import { writeFileSync, readFileSync, statSync } from 'node:fs';
 import { extname, resolve } from 'node:path';
 import { MeshStandardMaterial } from 'three';
-import { grow3d, speciesNames } from '../src/sim/grow3d.js';
+import { grow3d } from '../src/sim/grow3d.js';
 import { formNames } from '../src/sim/armatures.js';
 import { createVineRig } from '../src/geo/buildVine.js';
 import { toOBJ, toSTL, toGLB, scaledParts, PRINT_HEIGHT_MM } from '../src/geo/serialize.js';
@@ -19,30 +19,29 @@ for (let i = 2; i < process.argv.length; i++) {
   if (a === '--help' || a === '-h') args.help = true;
   else if (a.startsWith('--')) { const [k, v] = a.slice(2).split('='); args[k] = v ?? process.argv[++i]; }
 }
-const usage = `Usage: node scripts/export.mjs [--species ${speciesNames.join('|')}] [--form ${formNames.join('|')}] [--growth 0..1] [--seed N] [--height-mm ${PRINT_HEIGHT_MM}] [--up z|y (.stl only, default z)] --out file.(glb|stl|obj)`;
+const usage = `Usage: node scripts/export.mjs [--form ${formNames.join('|')}] [--growth 0..1] [--seed N] [--height-mm ${PRINT_HEIGHT_MM}] [--up z|y (.stl only, default z)] --out file.(glb|stl|obj)`;
 if (args.help) { console.log(usage); process.exit(0); }
 const fail = (message) => { console.error(`${message}\n${usage}`); process.exit(1); };
 
-const species = args.species ?? 'ivy', form = args.form ?? 'column';
+const form = args.form ?? 'wrap';
 const growth = Number(args.growth ?? 1), seed = Number(args.seed ?? 1);
-if (!speciesNames.includes(species)) fail(`Unknown species "${species}"`);
 if (!formNames.includes(form)) fail(`Unknown form "${form}"`);
 if (!(growth >= 0 && growth <= 1)) fail(`--growth must be in [0, 1], got "${args.growth}"`);
 if (!Number.isInteger(seed)) fail(`--seed must be an integer, got "${args.seed}"`);
-const out = resolve(args.out ?? `vine-${species}-${form}-${seed}.glb`), ext = extname(out).toLowerCase();
+const out = resolve(args.out ?? `vine-${form}-${seed}.glb`), ext = extname(out).toLowerCase();
 if (!['.glb', '.stl', '.obj'].includes(ext)) fail(`Unsupported extension "${ext}"`);
 
 const height = args['height-mm'] === undefined ? (ext === '.stl' ? PRINT_HEIGHT_MM : null) : Number(args['height-mm']), up = args.up ?? (ext === '.stl' ? 'z' : 'y');
 if (height !== null && !(height > 0 && Number.isFinite(height))) fail(`--height-mm must be a positive number, got "${args['height-mm']}"`);
 if (!['y', 'z'].includes(up) || (up === 'z' && ext !== '.stl')) fail('--up is y or z, and z applies to .stl only');
 
-const plan = grow3d(species, form, seed);
-const rig = createVineRig(plan, new MeshStandardMaterial({ color: 0xe8e3d8, roughness: 0.84, metalness: 0 }));
+const plan = grow3d(form, seed);
+const rig = createVineRig(plan, new MeshStandardMaterial({ color: 0xf3bdcc, roughness: 0.7, metalness: 0 }));
 rig.update(growth);
-const grown = rig.snapshot(), stats = rig.getStats(), title = `Underleaf 3D ${species} ${form} seed ${seed} growth ${growth}`;
+const grown = rig.snapshot(), stats = rig.getStats(), title = `Underleaf 3D blossom ${form} seed ${seed} growth ${growth}`;
 if (!grown.length) fail(`Nothing has grown yet at growth ${growth}`);
 const parts = height === null ? grown : scaledParts(grown, ext === '.glb' ? height / 1000 : height, up);
-const data = ext === '.obj' ? toOBJ(parts, title) : ext === '.stl' ? toSTL(parts, `${title} ${height} mm`) : toGLB(parts, { name: rig.group.name });
+const data = ext === '.obj' ? toOBJ(parts, title) : ext === '.stl' ? toSTL(parts, `${title} ${height} mm`) : toGLB(parts, { name: rig.group.name, color: [...rig.group.children[0].material.color.toArray(), 1], roughness: 0.7 });
 writeFileSync(out, data);
 
 // Read the file back and validate its structure.
@@ -73,5 +72,5 @@ if (ext === '.stl') {
   ok = v === stats.vertices && f === stats.triangles && count(/^vn /gm) === v && !/NaN|Infinity/.test(text);
   detail = `${v} v, ${f} f, groups ${parts.map((p) => p.name).join(', ')}`;
 }
-console.log(`${ok ? 'OK' : 'INVALID'} ${out}  ${(size / 1024).toFixed(0)} KB  ${stats.stems} stems, ${stats.organs} organs, ${stats.triangles} triangles  (${detail})`);
+console.log(`${ok ? 'OK' : 'INVALID'} ${out}  ${(size / 1024).toFixed(0)} KB  ${stats.stems} stems, ${stats.blossoms} blossoms, ${stats.triangles} triangles  (${detail})`);
 process.exit(ok ? 0 : 1);

@@ -1,12 +1,12 @@
-// Monochrome sculpture studio: one matte material, a raking key light with a
+// Monochrome sculpture studio: one frosted material, a raking key light with a
 // shadow frustum fitted to the vine, a soft hemisphere fill, a grazing rim
 // light and a faint softbox environment.
 //
 //   const studio = createStudio(container);
-//   studio.setVine(grow3d('ivy', 'arch', 7), 1);
+//   studio.setVine(grow3d('wrap', 7), 1);
 import {
-  ACESFilmicToneMapping, BufferGeometry, CircleGeometry, Color, DirectionalLight, Float32BufferAttribute,
-  HemisphereLight, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshStandardMaterial, PCFSoftShadowMap,
+  ACESFilmicToneMapping, NeutralToneMapping, BufferGeometry, CircleGeometry, Color, DirectionalLight, Float32BufferAttribute,
+  HemisphereLight, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshPhysicalMaterial, PCFSoftShadowMap,
   PMREMGenerator, PerspectiveCamera, Scene, ShadowMaterial, SRGBColorSpace, Vector3, WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -15,15 +15,22 @@ import { createVineRig, buildSupportLines } from '../geo/buildVine.js';
 
 // Strictly one vine colour per mood; everything else is light and backdrop.
 export const MOODS = {
+  blush: {
+    // Frosted sakura resin: bright and soft, with a powdery sheen. The bounce
+    // is rose, so the crevices between petals fall to pink rather than gray.
+    vine: '#f3bdcc', roughness: 0.7, sheen: [0.45, 0.72, '#fff2f6'], backdrop: '#fbfaf9', env: 0.3, exposure: 1.06, tone: NeutralToneMapping,
+    key: ['#fffaf6', 1.7], sky: '#fff6f8', bounce: '#f5b3c6', fill: 1.5, rim: ['#fff0f4', 0.5],
+    floor: 0.1, shade: '#7a3a4e', guide: ['#a8657a', 0.34],
+  },
   alabaster: {
     // Crisp ivory on quiet limestone: a low fill lets the raking key and the
-    // rear rim carve every lobe and vein ridge out of the paler backdrop.
+    // rear rim carve every petal and dimple out of the paler backdrop.
     vine: '#f2eee6', roughness: 0.85, backdrop: '#e5e0d4', env: 0.13, exposure: 1.08,
     key: ['#fff3e2', 3.1], sky: '#f1ede4', bounce: '#8d8474', fill: 0.2, rim: ['#f4f6ff', 1.2],
     floor: 0.24, guide: ['#6a7163', 0.34],
   },
   chiaroscuro: {
-    // Key held ~13% under clipping so white pleats keep their tonal steps.
+    // Key held ~13% under clipping so white petals keep their tonal steps.
     vine: '#efede7', roughness: 0.82, backdrop: '#141817', env: 0.16, exposure: 1,
     key: ['#fff6ea', 2.2], sky: '#4c5a56', bounce: '#0d1110', fill: 0.3, rim: ['#dbe8e4', 1.3],
     floor: 0.3, guide: ['#c6d5b1', 0.26],
@@ -69,7 +76,7 @@ export function createStudio(container) {
   pmrem.dispose();
 
   // The one and only vine material.
-  const material = new MeshStandardMaterial({ color: MOODS.alabaster.vine, roughness: 0.85, metalness: 0, envMap: softbox.texture, envMapIntensity: 0.32 });
+  const material = new MeshPhysicalMaterial({ metalness: 0, clearcoat: 0, envMap: softbox.texture });
 
   const key = new DirectionalLight('#ffffff', 3);
   key.castShadow = true;
@@ -97,7 +104,7 @@ export function createStudio(container) {
   controls.autoRotateSpeed = 1.1;                              // one calm turn in about a minute
   controls.addEventListener('start', () => { tween = null; });
 
-  let rig = null, plan = null, mood = 'alabaster', supportVisible = false;
+  let rig = null, plan = null, mood = 'blush', supportVisible = false;
   let dirty = true, tween = null, raf = 0, last = performance.now(), disposed = false;
   const invalidate = (shadows = false) => { dirty = true; if (shadows) renderer.shadowMap.needsUpdate = true; };
 
@@ -132,7 +139,7 @@ export function createStudio(container) {
     cam.near = Math.max(0.05, -hi.z - 0.1); cam.far = -lo.z + 0.1;
     cam.updateProjectionMatrix();
     // Bias in texels: enough to clear acne on shallow relief, small enough
-    // that the two faces of a thin leaf shell never leak light between them.
+    // that the two faces of a thin petal never leak light between them.
     const texel = Math.max(hi.x - lo.x, hi.y - lo.y) / SHADOW_MAP;
     key.shadow.bias = -0.12 * texel;
     key.shadow.normalBias = 1.6 * texel;
@@ -175,7 +182,7 @@ export function createStudio(container) {
       }
       distance *= FIT;
     }
-    // Hanging bells and curtains get a little more room below than above.
+    // Leave a little more room below than above.
     target.addScaledVector(up, -LIFT * 2 * tanV * distance);
     return { position: target.clone().addScaledVector(dir, distance), target, fov: view.fov };
   }
@@ -234,18 +241,20 @@ export function createStudio(container) {
   }
 
   function setMood(name) {
-    const m = MOODS[name] ?? MOODS.alabaster;
-    mood = MOODS[name] ? name : 'alabaster';
+    const m = MOODS[name] ?? MOODS.blush;
+    mood = MOODS[name] ? name : 'blush';
     material.color.set(m.vine);
     material.roughness = m.roughness;
-    material.metalness = 0;
+    const [sheen, sheenRoughness, sheenColor] = m.sheen ?? [0, 1, '#000000'];
+    material.sheen = sheen; material.sheenRoughness = sheenRoughness; material.sheenColor.set(sheenColor);
     material.envMapIntensity = m.env;
+    renderer.toneMapping = m.tone ?? ACESFilmicToneMapping;             // neutral keeps the pink true
     renderer.toneMappingExposure = m.exposure;
     scene.background = new Color(m.backdrop);
     key.color.set(m.key[0]); key.intensity = m.key[1];
     fill.color.set(m.sky); fill.groundColor.set(m.bounce); fill.intensity = m.fill;
     rim.color.set(m.rim[0]); rim.intensity = m.rim[1];
-    floor.material.opacity = m.floor;
+    floor.material.opacity = m.floor; floor.material.color.set(m.shade ?? '#000000');
     guide.material.color.set(m.guide[0]); guide.material.opacity = m.guide[1];
     invalidate();
   }
@@ -290,9 +299,9 @@ export function createStudio(container) {
   }
 
   function getStats() {
-    const base = rig ? rig.getStats() : { growth: 0, stems: 0, organs: 0, triangles: 0, vertices: 0 };
+    const base = rig ? rig.getStats() : { growth: 0, stems: 0, blossoms: 0, triangles: 0, vertices: 0 };
     return {
-      ...base, mood, species: plan?.species ?? null, form: plan?.form ?? null, seed: plan?.seed ?? null,
+      ...base, mood, form: plan?.form ?? null, seed: plan?.seed ?? null,
       drawCalls: renderer.info.render.calls,
       camera: { position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov },
     };

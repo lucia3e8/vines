@@ -3,7 +3,7 @@
 // rounded, never knife-edged rim), and swept solids. Everything here is
 // index-welded (no seams, no UVs), so the resulting solids are watertight
 // manifolds with smooth outward normals.
-import { TAU, normalize, cross, perpendicular, sub } from '../sim/math3d.js';
+import { TAU } from '../sim/math3d.js';
 
 export const meshDiagnostics = { degenerateNormals: 0 };
 
@@ -87,66 +87,21 @@ export function capEnd(b, a, pole, segs) {
   for (let j = 0; j < segs; j++) b.tri(a + j, a + (j + 1) % segs, pole);
 }
 
-// Closed solid of revolution about a (possibly curved) axis at(s), s ∈ [0, 1],
-// with poles at both ends. radius(s, θ) must stay positive on the open interval.
-const _ringN = [0, 0, 0], _ringB = [0, 0, 0];
-export function spindle(b, segs, rings, at, radius, hint = [0, 0, 1]) {
-  const first = at(0), last = at(1), start = b.vertex(first[0], first[1], first[2]);
-  let previous = -1;
-  for (let i = 1; i <= rings; i++) {
-    const s = i / (rings + 1), c = at(s), T = normalize(sub(at(Math.min(1, s + 0.02)), at(Math.max(0, s - 0.02))), [1, 0, 0]);
-    const N = perpendicular(T, hint), B = cross(T, N);
-    _ringN[0] = N[0]; _ringN[1] = N[1]; _ringN[2] = N[2];
-    _ringB[0] = B[0]; _ringB[1] = B[1]; _ringB[2] = B[2];
-    const current = b.nv;
-    for (let j = 0; j < segs; j++) {
-      const th = TAU * j / segs, r = radius(s, th), x = Math.cos(th) * r, y = Math.sin(th) * r;
-      b.vertex(c[0] + N[0] * x + B[0] * y, c[1] + N[1] * x + B[1] * y, c[2] + N[2] * x + B[2] * y);
-    }
-    if (previous < 0) capStart(b, start, current, segs); else bridge(b, previous, current, segs);
-    previous = current;
-  }
-  const end = b.vertex(last[0], last[1], last[2]);
-  capEnd(b, previous, end, segs);
-}
-
-// Solid succulent petal swept along at(s): flat-to-cupped upper face, rounded
-// shoulders and a deep underside drawn down to a keel. `up` hints the upper
-// side; half / top / bot give the half-width and the two depths along s.
-export function fleshy(b, segs, rings, at, up, half, top, bot) {
-  const first = at(0), start = b.vertex(first[0], first[1], first[2]);
-  let previous = -1;
-  for (let i = 1; i <= rings; i++) {
-    const s = i / (rings + 1), c = at(s), T = normalize(sub(at(Math.min(1, s + 0.03)), at(Math.max(0, s - 0.03))), [1, 0, 0]);
-    const U = perpendicular(T, up), R = cross(U, T), w = half(s), t = top(s), d = bot(s), current = b.nv;
-    for (let j = 0; j < segs; j++) {
-      const th = TAU * j / segs, cs = Math.cos(th), sn = Math.sin(th);
-      const y = Math.sign(cs) * Math.pow(Math.abs(cs), 0.8) * w;
-      const z = sn >= 0 ? t * Math.pow(sn, 0.6) : -d * Math.pow(-sn, 1.2);
-      b.vertex(c[0] + R[0] * y + U[0] * z, c[1] + R[1] * y + U[1] * z, c[2] + R[2] * y + U[2] * z);
-    }
-    if (previous < 0) capStart(b, start, current, segs); else bridge(b, previous, current, segs);
-    previous = current;
-  }
-  const last = at(1);
-  capEnd(b, previous, b.vertex(last[0], last[1], last[2]), segs);
-}
-
 // ---- Plump solid shells -------------------------------------------------------
 // A sheet is a mid-surface: vertices arranged in rows (a row is either a
 // single pole vertex or a full row; rows of a closed sheet wrap around).
 // Margin vertices are flagged `boundary`; `top` / `bot` are the offsets of the
-// upper and lower skins along the sheet normal, at the margin as well. `key`
-// names a fixed topology so its triangulation is worked out only once.
+// upper and lower skins along the sheet normal, at the margin as well, and
+// `bevel` how far the rim bulges there. `key` names a fixed topology so its triangulation is worked out only once.
 export class Sheet {
-  constructor() { this.P = []; this.boundary = []; this.top = []; this.bot = []; this.rows = []; this.n = 0; this.closed = false; this.key = null; }
+  constructor() { this.P = []; this.boundary = []; this.top = []; this.bot = []; this.bevel = []; this.rows = []; this.n = 0; this.closed = false; this.key = null; }
   reset(closed = false, key = null) {
-    this.P.length = this.boundary.length = this.top.length = this.bot.length = this.rows.length = 0;
+    this.P.length = this.boundary.length = this.top.length = this.bot.length = this.bevel.length = this.rows.length = 0;
     this.n = 0; this.closed = closed; this.key = key;
     return this;
   }
-  add(x, y, z, boundary = 0, top = 0, bot = 0) {
-    this.P.push(x, y, z); this.boundary.push(boundary); this.top.push(top); this.bot.push(bot);
+  add(x, y, z, boundary = 0, top = 0, bot = 0, bevel = 1) {
+    this.P.push(x, y, z); this.boundary.push(boundary); this.top.push(top); this.bot.push(bot); this.bevel.push(bevel);
     return this.n++;
   }
   // Append a row of `width` vertices that were just added consecutively.
@@ -210,10 +165,10 @@ function topology(sheet, flip) {
 // Inflate a sheet into a closed solid: an upper skin (+normal * top), a lower
 // skin (-normal * bot) and, along the margin, `rings` strips of vertices
 // rolled around a half-ellipse from one skin to the other. The rim keeps the
-// full margin thickness and bulges outward in the surface by `bevel` times
-// half that thickness (1 = semicircular). Vertices: upper, lower, rim.
+// full margin thickness and bulges outward in the surface by the
+// sheet's `bevel` times half that thickness (1 = semicircular). Vertices: upper, lower, rim.
 let _normals = new Float64Array(3 * 1024);
-export function shell(b, sheet, flip = false, { rings = 2, bevel = 1 } = {}) {
+export function shell(b, sheet, flip = false, { rings = 2 } = {}) {
   const { tris, edges, slot, next, prev, rim } = topology(sheet, flip), P = sheet.P, n = sheet.n;
   if (_normals.length < n * 3) _normals = new Float64Array(n * 3 * 2);
   const N = _normals;
@@ -245,7 +200,7 @@ export function shell(b, sheet, flip = false, { rings = 2, bevel = 1 } = {}) {
       const tx = P[q] - P[p], ty = P[q + 1] - P[p + 1], tz = P[q + 2] - P[p + 2];
       let x = ty * N[o + 2] - tz * N[o + 1], y = tz * N[o] - tx * N[o + 2], z = tx * N[o + 1] - ty * N[o];
       const l = Math.hypot(x, y, z) || 1, half = (sheet.top[i] + sheet.bot[i]) / 2;
-      const out = bevel * half * cs / l, h = (sheet.top[i] - sheet.bot[i]) / 2 + half * sn;
+      const out = sheet.bevel[i] * half * cs / l, h = (sheet.top[i] - sheet.bot[i]) / 2 + half * sn;
       b.vertex(P[o] + x * out + N[o] * h, P[o + 1] + y * out + N[o + 1] * h, P[o + 2] + z * out + N[o + 2] * h);
     }
   }

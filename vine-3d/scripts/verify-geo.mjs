@@ -1,45 +1,30 @@
 #!/usr/bin/env node
-// Headless sanity checks for the 3D geometry engine:
+// Headless checks for the blossom vines, their geometry and print scale:
 //   node scripts/verify-geo.mjs [--seed N]
 import { MeshStandardMaterial } from 'three';
-import { grow3d, speciesNames } from '../src/sim/grow3d.js';
-import { formNames } from '../src/sim/armatures.js';
+import { grow3d, TIERS, TILT } from '../src/sim/grow3d.js';
+import { createArmature, formNames } from '../src/sim/armatures.js';
+import { mulberry32, dot, dist } from '../src/sim/math3d.js';
 import { createVineRig, buildSupportLines, GROUP_NAMES } from '../src/geo/buildVine.js';
 import { buildOrgan } from '../src/geo/organs3d.js';
-import { MeshBuilder, Sheet, sheetTriangles, manifoldDefects, meshDiagnostics } from '../src/geo/mesh.js';
+import { MeshBuilder, manifoldDefects, meshDiagnostics } from '../src/geo/mesh.js';
 import { buildStem, shaftDiameter, stemRadius, FLUTE_DEPTH } from '../src/geo/stems3d.js';
-import { organExtents, organOBB, obbIntersect, CORE } from '../src/sim/spacing3d.js';
+import { EXTENTS, coreOf, coresIntersect } from '../src/sim/spacing3d.js';
 import { scaledParts, partsExtent, PRINT_HEIGHT_MM } from '../src/geo/serialize.js';
-import { outlines, IVY, ivyKnots, ivyRadius, ivyRim, ivyLattice, leafLattice, latticeFlips, halfWidth } from '../src/geo/contours.js';
+import { blossomContour, blossomLattice, PETALS } from '../src/geo/contours.js';
 
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
-const seed = Number(arg('seed', 7)), STAGES = [0.25, 0.6, 1.0], MIN_DIAMETER_MM = 1.2;
-const BLOOM = { ivy: 0.35, pea: 0.5, bell: 0.4 };   // least share of living nodes that flower once crowding is settled
+const seed = Number(arg('seed', 7)), STAGES = [0.25, 0.6, 1.0], SEEDS = [...new Set([seed, ...Array.from({ length: 20 }, (_, i) => i + 1)])];
+const MIN_DIAMETER_MM = 1.2, MIN_SIZE_RATIO = 2.8, SHARE_SLACK = 0.08, STEM_KINDS = new Set(['leader', 'lateral', 'pedicel']);
 let failures = 0, checks = 0;
 const check = (ok, label) => { checks++; if (!ok) { failures++; console.log(`  FAIL ${label}`); } return ok; };
 
-// ---- Contours -----------------------------------------------------------------
+// ---- Outline --------------------------------------------------------------------
 {
-  const knots = ivyKnots(), rim = ivyRim();
-  check(knots.every((k, i) => !i || k.theta > knots[i - 1].theta), 'ivy knot angles strictly increasing (star-shaped)');
-  check(IVY.apexes.every((i) => rim.some((r) => r.knot === i && r.kind === 'apex')), 'ivy rim hits all 5 lobe apexes');
-  check(IVY.sinuses.every((i) => rim.some((r) => r.knot === i && r.kind === 'sinus')), 'ivy rim hits all 4 sinuses');
-  check(knots.every((k) => Math.abs(ivyRadius(k.theta, true) - k.r) < 1e-9 && Math.abs(ivyRadius(k.theta, false) - k.r) < 1e-6), 'ivy R(θ) interpolates every knot');
-  const lat = ivyLattice(), S = new Sheet().reset(true);
-  for (let i = 0; i < lat.count; i++) S.add(0, 0, 0, lat.rho[i] >= 1 ? 1 : 0);
-  S.row(0, 1); for (let m = 0; m < lat.R; m++) S.row(1 + m * lat.K, lat.K);
-  check(latticeFlips(lat.uv, sheetTriangles(S)) === 0, 'ivy lattice has no flipped cells');
-  for (const [species, nv] of [['pea', 3], ['bell', 4]]) {
-    const L = leafLattice(species, nv), T = new Sheet().reset(false);
-    for (let i = 0; i < L.count; i++) T.add(0, 0, 0, L.margin[i]);
-    T.row(0, 1); for (let r = 0; r < L.n; r++) T.row(1 + r * L.W, L.W); T.row(L.count - 1, 1);
-    check(latticeFlips(L.uv, sheetTriangles(T)) === 0, `${species} lattice has no flipped cells`);
-  }
-  // Bell teeth: tooth tips are wider than the notch just behind them.
-  check(halfWidth('bell', 0.36, -1) > halfWidth('bell', 0.34, -1) && halfWidth('bell', 0.52, -1) > halfWidth('bell', 0.495, -1), 'bell w(u) keeps serrated teeth');
-  check(outlines.bell.slice(1, 12).every(([u, v]) => Math.abs(halfWidth('bell', u + 1e-6, -1, true) - Math.abs(v)) < 0.02 || u < 0), 'bell w(u) passes through margin vertices');
-  check(Math.abs(halfWidth('pea', 0.57, -1) - 0.51) < 0.01, 'pea w(u) passes through its widest vertex');
-  console.log(`contours: ivy ${rim.length} rays x ${lat.R} rings, checks so far ${checks - failures}/${checks}`);
+  const C = blossomContour(6);
+  check(C.every((v, i) => !i || v.theta > C[i - 1].theta) && C.at(-1).theta < C[0].theta + 2 * Math.PI, 'contour is star-shaped');
+  const peaks = C.filter((v, i) => v.r > C.at(i - 1).r && v.r > C[(i + 1) % C.length].r), dips = C.filter((v, i) => v.r < C.at(i - 1).r && v.r < C[(i + 1) % C.length].r);
+  check(peaks.length === PETALS && dips.length === PETALS, `five apexes and five sinuses (${peaks.length}, ${dips.length})`);
 }
 
 // ---- Shared mesh checks -------------------------------------------------------
@@ -126,149 +111,177 @@ function fusedLength(a, b) {
   return fused;
 }
 
-// ---- Arch crown: both legs meet in one printable loop, whatever the seed ------
-for (const species of speciesNames) {
-  let least = Infinity;
-  for (const s of new Set([seed, ...Array.from({ length: 20 }, (_, i) => i + 1)])) {
-    const legs = grow3d(species, 'arch', s).stems.filter((q) => q.kind === 'leader' && q.grounded);
-    check(legs.length === 2, `${species}/arch seed ${s}: two grounded leaders`);
-    const fused = fusedLength(...legs);
-    least = Math.min(least, fused);
-    check(fused > 0.15, `${species}/arch seed ${s}: L0 and L2 fuse across the crown (${fused.toFixed(3)} units)`);
+
+// Do all vines form one piece? Side shoots and stalks hang on their parent;
+// leaders must touch, with real overlap, somewhere along their length.
+function pieces(plan) {
+  const root = new Map(plan.stems.map((s) => [s.id, s.id]));
+  const find = (a) => { while (root.get(a) !== a) a = root.get(a); return a; };
+  const join = (a, b) => root.set(find(a), find(b));
+  for (const s of plan.stems) if (s.parent !== undefined) join(s.id, s.parent);
+  const leaders = plan.stems.filter((s) => s.kind === 'leader');
+  for (const [i, a] of leaders.entries()) for (const b of leaders.slice(i + 1)) {
+    if (find(a.id) !== find(b.id) && fusedLength(a, b) > 0.02) join(a.id, b.id);
   }
-  console.log(`${species}/arch: leaders fused over at least ${least.toFixed(2)} units of the crown (seeds 1-20 and ${seed})`);
+  return new Set(plan.stems.map((s) => find(s.id))).size;
 }
 
-// ---- Species x forms ----------------------------------------------------------
-const material = new MeshStandardMaterial({ color: 0xe8e3d8, roughness: 0.84, metalness: 0 });
+// ---- Every form over many seeds (plan level) --------------------------------------
+for (const form of formNames) {
+  let crown = Infinity, ratio = Infinity, fewest = Infinity, most = 0;
+  for (const s of SEEDS) {
+    const tag = `${form} seed ${s}`, plan = grow3d(form, s), O = plan.organs, byId = new Map(plan.stems.map((q) => [q.id, q]));
+    fewest = Math.min(fewest, O.length); most = Math.max(most, O.length);
+    check(O.length > 0 && O.every((o) => o.kind === 'flower'), `${tag}: every organ is the one blossom`);
+    check(plan.stems.every((q) => STEM_KINDS.has(q.kind)), `${tag}: no tendrils or leaf stalks`);
+    const radii = O.map((o) => o.radius), r = Math.max(...radii) / Math.min(...radii);
+    ratio = Math.min(ratio, r);
+    check(r >= MIN_SIZE_RATIO, `${tag}: size ratio ${r.toFixed(2)}`);
+    for (const t of TIERS) {
+      const own = O.filter((o) => o.tier === t.name), share = own.length / O.length;
+      check(own.every((o) => o.radius >= t.radius[0] - 1e-9 && o.radius <= t.radius[1] + 1e-9), `${tag}: ${t.name} radii in range`);
+      check(Math.abs(share - t.share) <= SHARE_SLACK, `${tag}: ${t.name} share ${(100 * share).toFixed(0)}% (aim ${100 * t.share}%)`);
+    }
+    // Cores keep apart (shrunk by a hair for rounding); petals may shingle.
+    const cores = O.map((o) => coreOf(o, 0.999));
+    let collided = 0, shingled = 0;
+    for (let i = 0; i < O.length; i++) {
+      let over = false;
+      for (let j = 0; j < O.length; j++) {
+        if (j === i) continue;
+        if (dist(O[i].pos, O[j].pos) < 0.9 * (O[i].radius + O[j].radius)) over = true;
+        if (j > i && coresIntersect(cores[i], cores[j])) collided++;
+      }
+      if (over) shingled++;
+    }
+    check(collided === 0, `${tag}: blossom cores never collide (${collided})`);
+    check(shingled / O.length > 0.9, `${tag}: blossoms overlap their neighbours (${(100 * shingled / O.length).toFixed(0)}%)`);
+    const arm = createArmature(form, mulberry32(s)), facing = O.filter((o) => dot(o.forward, arm.outwardDir(o.pos)) > Math.cos(2 * TILT)).length / O.length;
+    check(facing > 0.8, `${tag}: blossoms face outward (${(100 * facing).toFixed(0)}%)`);
+    // Nothing is born before what carries it, and stalks start on their vine.
+    let early = 0, adrift = 0;
+    for (const o of O) {
+      const stalk = byId.get(o.stem);
+      if (!stalk || o.birth < stalk.finish - 1e-9) early++;
+      if (!stalk || dist(stalk.pts.at(-1), o.pos) > 1e-6) adrift++;
+    }
+    for (const q of plan.stems) {
+      const p = byId.get(q.parent);
+      if (!p) { if (q.parent !== undefined) adrift++; continue; }
+      let near = 0;
+      for (let i = 1; i < p.pts.length; i++) if (dist(p.pts[i], q.pts[0]) < dist(p.pts[near], q.pts[0])) near = i;
+      if (dist(p.pts[near], q.pts[0]) > 0.5 * p.radius) adrift++;
+      if (q.birth < p.birth + (p.finish - p.birth) * p.distances[near] / p.len - 1e-9) early++;
+    }
+    check(early === 0, `${tag}: nothing grows before what carries it (${early} early)`);
+    check(adrift === 0, `${tag}: no floating stalks or blossoms (${adrift})`);
+    check(pieces(plan) === 1, `${tag}: one connected piece (${pieces(plan)})`);
+    if (plan.support.floorY !== null) check(plan.bounds.min[1] >= -1e-9, `${tag}: nothing reaches below the plate`);
+    if (form === 'arch') {
+      const leg = (id) => plan.stems.find((q) => q.axis === id), fused = fusedLength(leg('L0'), leg('L2'));
+      crown = Math.min(crown, fused);
+      check(fused > 0.15, `${tag}: the legs fuse across the crown (${fused.toFixed(3)} units)`);
+    }
+  }
+  console.log(`${form}: ${SEEDS.length} seeds, ${fewest}-${most} blossoms, size ratio >= ${ratio.toFixed(2)}${form === 'arch' ? `, crown fused over >= ${crown.toFixed(2)} units` : ''}`);
+}
+
+// ---- Every form in depth (mesh level) ----------------------------------------------
+const material = new MeshStandardMaterial();
 const rows = [], printRows = [];
-for (const species of speciesNames) for (const form of formNames) {
-  const tag = `${species}/${form}`;
-  const plan = grow3d(species, form, seed);
-  const t0 = performance.now();
-  const rig = createVineRig(plan, material);
-  const buildMs = performance.now() - t0;
+for (const form of formNames) {
+  const tag = form, plan = grow3d(form, seed), scratch = new MeshBuilder();
+  const t0 = performance.now(), rig = createVineRig(plan, material), buildMs = performance.now() - t0;
   check(GROUP_NAMES.every((n, i) => rig.group.children[i]?.name === n) && rig.group.children.every((m) => m.material === material), `${tag}: named groups share the one material`);
 
-  // Closed-manifold organs (one of each kind) at three unfurl stages, and stems.
-  const seen = new Set(), scratch = new MeshBuilder();
-  for (const o of plan.organs) {
-    if (seen.has(o.kind)) continue;
-    seen.add(o.kind);
-    for (const u of [0.04, 0.5, 1]) {
-      const m = buildOrgan(o, u, scratch);
-      check(manifoldDefects(m.idx, m.ni) === 0, `${tag}: ${o.kind} is a closed 2-manifold at unfurl ${u}`);
-      check(volume(m.pos, m.idx, m.ni) > 0, `${tag}: ${o.kind} has outward orientation at unfurl ${u}`);
-    }
-    if (o.kind === 'leaf') {
-      // The upper skin is emitted first: its normals must face +Z (up).
-      const m = buildOrgan(o, 1, scratch);
-      let up = 0, n = Math.floor(m.nv / 3);
-      for (let i = 0; i < n; i++) up += m.nrm[3 * i + 2];
-      check(up / n > 0.5, `${tag}: leaf upper surface faces +up`);
-    }
-  }
-  // Organs swell steadily, stay inside the box the solver reasons about, and
-  // are truly joined to their stalks.
-  for (const kind of seen) {
-    const o = plan.organs.find((q) => q.kind === kind);
-    let last = 0, steady = true;
-    for (let i = 1; i <= 24; i++) { const m = buildOrgan(o, i / 24, scratch), v = volume(m.pos, m.idx, m.ni); steady &&= v > last; last = v; }
-    check(steady, `${tag}: ${kind} volume grows monotonically`);
-  }
+  // Every blossom, through its unfolding.
   const stemById = new Map(plan.stems.map((s) => [s.id, s]));
-  let loose = 0, outside = 0, collided = 0;
+  const bad = { open: 0, inverted: 0, shrinking: 0, outside: 0, loose: 0, backward: 0, shallow: 0, span: 0 };
   for (const o of plan.organs) {
-    const m = buildOrgan(o, 1, scratch), e = organExtents(o), slack = 0.03 * o.length;
-    for (let i = 0; i < m.nv * 3; i += 3) {
-      if (m.pos[i] < e.u0 - slack || m.pos[i] > e.u1 + slack || Math.abs(m.pos[i + 1]) > e.v + slack || m.pos[i + 2] < e.w0 - slack || m.pos[i + 2] > e.w1 + slack) { outside++; break; }
+    let last = 0;
+    for (const u of [0.004, 0.1, 0.25, 0.5, 0.75, 1]) {
+      const m = buildOrgan(o, u, scratch), v = volume(m.pos, m.idx, m.ni);
+      if (manifoldDefects(m.idx, m.ni)) bad.open++;
+      if (!(v > 0)) bad.inverted++;
+      if (v <= last) bad.shrinking++;
+      last = v;
+      // The stalk tip sits inside the flesh at every stage.
+      if (winding(m.pos, m.idx, m.ni, [0, 0, 0]) < 0.5) bad.loose++;
     }
-    const d = stemById.get(o.stem).pts.at(-1).map((v, k) => v - o.pos[k]), dot = (a) => a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
-    if (winding(m.pos, m.idx, m.ni, [dot(o.forward), dot(o.right), dot(o.up)]) < 0.5) loose++;
-  }
-  let early = 0;
-  for (const o of plan.organs) if (o.birth < stemById.get(o.stem).finish - 1e-9) early++;
-  for (const s of plan.stems) {
-    const p = stemById.get(s.parent);
-    if (!p) continue;
-    let near = 0;
-    const gap = (i) => Math.hypot(...p.pts[i].map((v, k) => v - s.pts[0][k]));
-    for (let i = 1; i < p.pts.length; i++) if (gap(i) < gap(near)) near = i;
-    if (s.birth < p.birth + (p.finish - p.birth) * p.distances[near] / p.len - 1e-9) early++;
-  }
-  check(early === 0, `${tag}: nothing grows before what carries it (${early} early)`);
-  // Cores shrunk by a hair: rims may kiss, cores may not collide.
-  const cores = plan.organs.map((o) => organOBB(o, -0.032, CORE[o.kind]));
-  for (let i = 0; i < cores.length; i++) for (let j = i + 1; j < cores.length; j++) if (obbIntersect(cores[i], cores[j])) collided++;
-  check(outside === 0, `${tag}: organs stay inside their extents (${outside} outside)`);
-  check(loose === 0, `${tag}: every stalk is sunk into its organ (${loose} loose)`);
-  check(collided === 0, `${tag}: organ cores never collide (${collided})`);
-  const nodes = new Set(plan.organs.map((o) => o.node)), blooming = new Set(plan.organs.filter((o) => o.kind === 'flower' || o.kind === 'umbel').map((o) => o.node));
-  const bloom = blooming.size / nodes.size;
-  check(bloom >= BLOOM[species], `${tag}: abundant bloom (${(100 * bloom).toFixed(0)}% of nodes)`);
-
-  const kinds = new Set();
-  for (const s of plan.stems) {
-    if (kinds.has(s.kind)) continue;
-    kinds.add(s.kind);
-    for (const g of [s.birth + 0.3 * (s.finish - s.birth), 1]) {
-      scratch.reset(); buildStem(scratch, s, g);
-      check(manifoldDefects(scratch.idx, scratch.ni) === 0 && volume(scratch.pos, scratch.idx, scratch.ni) > 0, `${tag}: ${s.kind} stem is watertight at growth ${g.toFixed(2)}`);
+    const m = scratch, R = o.radius, sheet = (m.nv - 2 * blossomLattice(o.tier).K) / 2;
+    let up = 0, side = 0, out = false;
+    for (let i = 0; i < m.nv; i++) {
+      const x = m.pos[3 * i], r = Math.hypot(m.pos[3 * i + 1], m.pos[3 * i + 2]);
+      side = Math.max(side, r);
+      if (x < EXTENTS.back * R || x > EXTENTS.front * R || r > EXTENTS.side * R) out = true;
+      if (i < sheet) up += m.nrm[3 * i];
     }
+    if (out) bad.outside++;
+    if (up / sheet < 0.5) bad.backward++;
+    if (side < 0.92 * R || side > 1.06 * R) bad.span++;
+    // Dimple: the center of the face lies well below the shoulder around it.
+    let shoulder = -Infinity;
+    for (let i = 1; i < sheet; i++) if (Math.hypot(m.pos[3 * i + 1], m.pos[3 * i + 2]) < 0.3 * R) shoulder = Math.max(shoulder, m.pos[3 * i]);
+    if (shoulder - m.pos[0] < 0.1 * R) bad.shallow++;
   }
+  const none = (key, label) => check(bad[key] === 0, `${tag}: ${label} (${bad[key]} off)`);
+  none('open', 'every blossom is a closed 2-manifold'); none('inverted', 'every blossom faces outward');
+  none('shrinking', 'blossom volume grows monotonically'); none('loose', 'every stalk is sunk into its blossom');
+  none('outside', 'blossoms stay inside their extents'); none('backward', 'upper skin faces forward');
+  none('span', 'face spans the nominal radius'); none('shallow', 'every blossom has a sunken dimple');
 
-  const stats = [], pad = 0.3;
-  let worstMs = 0;
+  let stemsBad = 0;
+  for (const s of plan.stems) for (const g of [s.birth + 0.3 * (s.finish - s.birth), 1]) {
+    scratch.reset(); buildStem(scratch, s, g);
+    if (manifoldDefects(scratch.idx, scratch.ni) || !(volume(scratch.pos, scratch.idx, scratch.ni) > 0)) stemsBad++;
+  }
+  check(stemsBad === 0, `${tag}: every stem is closed and outward (${stemsBad} off)`);
+
+  // Growth stages.
+  const stats = [];
   for (const g of STAGES) {
-    const t = performance.now();
     rig.update(g);
-    worstMs = Math.max(worstMs, performance.now() - t);
-    const st = rig.getStats(), info = inspect(rig.snapshot());
-    stats.push({ ...st, info });
-    check(info.nan === 0, `${tag} @${g}: no NaN/Infinity (${info.nan})`);
-    check(info.badNormals === 0, `${tag} @${g}: unit normals (${info.badNormals} bad)`);
-    check(info.badIndex === 0, `${tag} @${g}: indices in range`);
-    check(info.triangles === st.triangles && info.vertices === st.vertices, `${tag} @${g}: stats match snapshot`);
-    const size = info.max.map((v, k) => v - info.min[k]);
-    check(size.every((v) => v > 0.02 && v < 8), `${tag} @${g}: sensible bounding box ${size.map((v) => v.toFixed(2))}`);
-    check(info.min.every((v, k) => v >= plan.bounds.min[k] - pad) && info.max.every((v, k) => v <= plan.bounds.max[k] + pad), `${tag} @${g}: inside plan bounds`);
+    const info = inspect(rig.snapshot()), s = rig.getStats();
+    stats.push({ ...s, info });
+    check(info.nan === 0 && info.badNormals === 0 && info.badIndex === 0, `${tag} @${g}: finite, unit normals, valid indices`);
+    check(info.triangles === s.triangles && info.vertices === s.vertices, `${tag} @${g}: stats match the mesh`);
+    check(info.min.every((v, k) => v >= plan.bounds.min[k] - 0.1) && info.max.every((v, k) => v <= plan.bounds.max[k] + 0.1), `${tag} @${g}: inside plan bounds`);
   }
+  for (const key of ['stems', 'blossoms', 'triangles']) {
+    check(stats[0][key] > 0 && stats[0][key] < stats[1][key] && stats[1][key] < stats[2][key], `${tag}: ${key} strictly increase (${stats.map((s) => s[key]).join(' < ')})`);
+  }
+  check(stats[2].blossoms === plan.organs.length && stats[2].stems === plan.stems.length, `${tag}: everything is grown at 1.0`);
+
   // Print scale: the mature model at 120 mm, flush on the plate.
   const mature = rig.snapshot(), mm = PRINT_HEIGHT_MM / partsExtent(mature).size[1], print = partsExtent(scaledParts(mature, PRINT_HEIGHT_MM)), bed = partsExtent(scaledParts(mature, PRINT_HEIGHT_MM, 'z'));
   check(Math.abs(print.min[1]) < 1e-3 && Math.abs(print.size[1] - PRINT_HEIGHT_MM) < 1e-2, `${tag}: prints ${PRINT_HEIGHT_MM} mm tall from 0`);
   check(Math.abs(bed.min[2]) < 1e-3 && Math.abs(bed.size[2] - PRINT_HEIGHT_MM) < 1e-2 && Math.abs(bed.size[1] - print.size[2]) < 1e-2, `${tag}: Z-up STL stands on z = 0`);
-  if (form !== 'sprig') {
-    for (let i = 0; i <= 20; i++) {
+  if (plan.support.floorY !== null) {
+    for (let i = 1; i <= 20; i++) {
       rig.update(i / 20);
-      const parts = rig.snapshot(), low = parts.length ? partsExtent(parts).min[1] : 0;
+      const low = partsExtent(rig.snapshot()).min[1];
       check(Math.abs(low) <= 1e-4, `${tag} @${i / 20}: grounded flush at y = 0 (${low})`);
     }
   }
   const thin = {};
   for (const s of plan.stems) thin[s.kind] = Math.min(thin[s.kind] ?? Infinity, shaftDiameter(s) * mm);
   for (const [kind, d] of Object.entries(thin)) check(d >= MIN_DIAMETER_MM, `${tag}: ${kind} at least ${MIN_DIAMETER_MM} mm thick (${d.toFixed(2)} mm)`);
-  const wall = {};
-  for (const kind of seen) {
-    const o = plan.organs.filter((q) => q.kind === kind).reduce((a, q) => (q.length < a.length ? q : a)), m = buildOrgan(o, 1, scratch);
-    wall[kind] = flesh(m.pos, m.idx, m.ni).map((v) => (v * mm).toFixed(1)).join(' / ');
-  }
-  const least = (kinds) => { const v = kinds.filter((k) => k in thin).map((k) => thin[k]); return v.length ? Math.min(...v).toFixed(2) : '-'; };
+  const diameters = plan.organs.map((o) => 2 * o.radius * mm), least = Math.min(...diameters), greatest = Math.max(...diameters);
+  const [lo, hi] = rig.getStats().blossomSpan;
+  check(Math.abs(lo * PRINT_HEIGHT_MM - least) < 0.05 && Math.abs(hi * PRINT_HEIGHT_MM - greatest) < 0.05, `${tag}: size range readout matches`);
+  const wall = (o) => { const m = buildOrgan(o, 1, scratch); return flesh(m.pos, m.idx, m.ni).map((v) => (v * mm).toFixed(1)).join(' / '); };
+  const bySize = [...plan.organs].sort((a, b) => a.radius - b.radius), count = (t) => plan.organs.filter((o) => o.tier === t).length;
   printRows.push({
-    tag, 'size mm': print.size.map((v) => v.toFixed(0)).join(' x '), 'shoots': least(['leader', 'canopy', 'pendant', 'lateral', 'twig']),
-    'stalks': least(['petiole', 'rachis', 'pedicel', 'peduncle', 'raceme']), tendrils: least(['tendril']),
-    ...Object.fromEntries(['leaf', 'flower', 'umbel', 'bud'].map((k) => [`${k} wall`, wall[k] ?? '-'])), 'bloom %': (100 * bloom).toFixed(0),
+    form, 'size mm': print.size.map((v) => v.toFixed(0)).join(' x '), 'vines mm': Math.min(thin.leader, thin.lateral ?? Infinity).toFixed(2), 'stalks mm': thin.pedicel.toFixed(2),
+    'blossom diameters mm': `${least.toFixed(1)} - ${greatest.toFixed(1)}`, ratio: (greatest / least).toFixed(2),
+    'hero/mid/small/baby': TIERS.map((t) => count(t.name)).join('/'), 'smallest wall': wall(bySize[0]), 'largest wall': wall(bySize.at(-1)),
   });
-  for (const key of ['stems', 'organs', 'triangles']) {
-    check(stats[0][key] > 0 && stats[0][key] < stats[1][key] && stats[1][key] < stats[2][key], `${tag}: ${key} strictly increase (${stats.map((s) => s[key]).join(' < ')})`);
-  }
-  check(stats[2].organs === plan.organs.length && stats[2].stems === plan.stems.length, `${tag}: everything is grown at 1.0`);
-  const diag = (s) => Math.hypot(...s.info.max.map((v, k) => v - s.info.min[k]));
-  check(diag(stats[0]) <= diag(stats[2]) + 1e-6, `${tag}: bounding volume grows`);
 
   // Scrubbing: a 0 -> 1 sweep, then back; revisiting a stage reproduces it exactly.
-  const frames = 60, t1 = performance.now();
-  for (let i = 0; i <= frames; i++) rig.update(i / frames);
-  const scrubMs = (performance.now() - t1) / (frames + 1);
+  const frames = 60;
+  let worst = 0, sum = 0;
+  for (let i = 0; i <= frames; i++) { const t = performance.now(); rig.update(i / frames); const d = performance.now() - t; sum += d; worst = Math.max(worst, d); }
+  const scrubMs = sum / (frames + 1);
   rig.update(0.6);
   const again = rig.snapshot(), fresh = createVineRig(plan, material);
   fresh.update(0.6);
@@ -276,12 +289,12 @@ for (const species of speciesNames) for (const form of formNames) {
   check(again.length === ref.length && again.every((p, i) => p.positions.length === ref[i].positions.length && p.positions.every((v, k) => v === ref[i].positions[k])), `${tag}: scrubbing is deterministic`);
   check(scrubMs < 40, `${tag}: fast scrub update (${scrubMs.toFixed(1)} ms/frame)`);
   check(buildSupportLines(plan).every((line) => line.length >= 2 && line.every((p) => p.every(Number.isFinite))), `${tag}: support lines are clean`);
-  rows.push({ tag, stems: stats.map((s) => s.stems).join('/'), organs: stats.map((s) => s.organs).join('/'), triangles: stats.map((s) => s.triangles).join('/'), 'build ms': buildMs.toFixed(0), 'scrub ms': scrubMs.toFixed(1), 'worst ms': worstMs.toFixed(1) });
+  rows.push({ form, stems: stats.map((s) => s.stems).join('/'), blossoms: stats.map((s) => s.blossoms).join('/'), triangles: stats.map((s) => s.triangles).join('/'), 'build ms': buildMs.toFixed(0), 'scrub ms': scrubMs.toFixed(1), 'worst ms': worst.toFixed(1) });
   fresh.dispose(); rig.dispose();
 }
 check(meshDiagnostics.degenerateNormals === 0, `no degenerate (zero-length) normals (${meshDiagnostics.degenerateNormals})`);
 console.table(rows);
-console.log(`At ${PRINT_HEIGHT_MM} mm tall: least shaft diameters, and 10th-percentile / median flesh thickness of each kind's smallest organ (mm)`);
+console.log(`At ${PRINT_HEIGHT_MM} mm tall (seed ${seed}): least shaft diameters; wall = 10th-percentile / median flesh thickness`);
 console.table(printRows);
 console.log(failures ? `\n${failures} of ${checks} checks FAILED` : `\nAll ${checks} checks passed (seed ${seed}).`);
 process.exit(failures ? 1 : 0);
