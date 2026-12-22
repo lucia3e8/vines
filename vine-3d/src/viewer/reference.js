@@ -10,8 +10,9 @@ import { EYELET, TAG } from '../sim/airtag.js';
 const STOCK = `${import.meta.env.BASE_URL}models/apple-airtag.glb`;
 export const IMPORT_TYPES = ['glb', 'gltf', 'stl', 'obj'];
 // Split ring in studio units: 26 mm outside, 2.2 mm wire, passing just above the
-// bore's center so that it clears the eyelet all around.
-const RING = { radius: 1.19, wire: 0.11, yaw: 0.42, lean: 0.2, hang: 0.1 };
+// bore's center so that it clears the eyelet all around. It hangs from EYELET.y,
+// turned only as far as the 7 mm deep collar allows.
+const RING = { radius: 1.19, wire: 0.11, yaw: 0.34, lean: 0.2, hang: 0.1 };
 // Top of the ring, so the plate can be framed around it.
 export const RING_TOP = EYELET.y + RING.hang + 2 * RING.radius + RING.wire;
 

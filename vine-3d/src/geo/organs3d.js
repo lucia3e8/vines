@@ -20,6 +20,12 @@ const PIT = { floor: -0.05, inner: 0.06, outer: 0.17 };   // the sunken dimple
 const CONE = { depth: 0.2, inner: 0.08, outer: 0.31 };    // the fused receptacle behind it
 // Rim half-thickness; small blossoms are relatively plumper so they still print.
 const RIM = { hero: 0.055, mid: 0.06, small: 0.066, baby: 0.072 };
+// Printable floor (organ.minThick, in absolute units): a petal tip is never
+// thinner than minThick and the body of a petal, at BODY.at of its length, never
+// thinner than BODY.ratio times that. Blossoms already above the floor are untouched.
+const BODY = { at: 0.8, ratio: 1.37 }, BULGE = 0.06;              // BULGE: what the rolled rim adds to the span
+const PILLOW = { top: 0.08, bot: 0.05 };
+const domeAt = (rho) => pow(max(0, 1 - rho * rho), 0.7);
 
 // What makes each blossom its own: cup angle, plumpness, petal lengths and tilts.
 function character(seed) {
@@ -46,18 +52,29 @@ function bendMeridian(lean, curl) {
 const along = (table, s) => { const q = min(s / SMAX, 1) * STEPS, i = min(STEPS - 1, Math.floor(q)); return lerp(table[i], table[i + 1], q - i); };
 
 export function blossom(b, o, unfurl) {
-  const L = blossomLattice(o.tier), C = character(o.seed), heft = o.heft ?? 1, rim = RIM[o.tier] * heft;
+  const L = blossomLattice(o.tier), C = character(o.seed), heft = o.heft ?? 1;
   const open = smoothstep(0.12, 1, unfurl);
   // Mature face spans exactly the blossom's radius, whatever its cup.
   bendMeridian(C.cup, C.curl);
-  const k = o.radius * pow(clamp(unfurl, 1e-4, 1), 0.6) / (along(_r, MARGIN) + 0.06 * cos(C.cup));
+  const reach = along(_r, MARGIN), lean = cos(C.cup);
+  let rim = RIM[o.tier] * heft, mature = o.radius / (reach + BULGE * lean), plump = C.plump * heft, cone = CONE.depth;
+  if (o.minThick && 2 * rim * mature < o.minThick) {
+    // A thicker rim also bulges further, so the face is drawn in to keep its
+    // span, and the receptacle is that much shallower to keep its depth.
+    const slim = rim;
+    mature = (o.radius - 0.5 * o.minThick * lean) / (reach + (BULGE - rim) * lean);
+    rim = 0.5 * o.minThick / mature;
+    cone = max(0.3 * CONE.depth, CONE.depth - (rim - slim));
+  }
+  if (o.minThick) plump = max(plump, (BODY.ratio * o.minThick / mature - 2 * rim) / ((PILLOW.top + PILLOW.bot) * domeAt(BODY.at)));
+  const k = mature * pow(clamp(unfurl, 1e-4, 1), 0.6);
   // Bud: petals stand folded ~70 degrees and close over the center.
   bendMeridian(lerp(70 * RAD, C.cup, open), lerp(26 * RAD, C.curl, open));
   // A closed bud is thickened a little, like an unopened succulent star.
-  const flesh = C.plump * heft * lerp(1.12, 1, open);
+  const flesh = plump * lerp(1.12, 1, open);
 
   S.reset(true, L.key);
-  S.add(SOCKET * k, 0, 0, 0, PIT.floor * k, (rim + 0.05 + CONE.depth) * k);
+  S.add(SOCKET * k, 0, 0, 0, PIT.floor * k, (rim + 0.05 + cone) * k);
   S.row(0, 1);
   for (let m = 0; m < L.R; m++) {
     const rho = L.rho[m], first = S.n, margin = m === L.R - 1;
@@ -69,11 +86,11 @@ export function blossom(b, o, unfurl) {
       const wavy = s * s * (C.wave * sin(2 * v.theta + C.phase) + C.tilt[v.petal] * mid) * open;
       // Pillowed petals, highest along their midlines, falling away to the
       // rim, to the creases between petals, and into the central dimple.
-      const dome = pow(max(0, 1 - rho * rho), 0.7);
+      const dome = domeAt(rho);
       const crease = 0.36 * (1 - mid) * smoothstep(0.2, 0.5, s);
-      const pillow = rim + flesh * 0.08 * dome * (1 - crease);
+      const pillow = rim + flesh * PILLOW.top * dome * (1 - crease);
       const top = lerp(PIT.floor, pillow, smoothstep(PIT.inner, PIT.outer, s));
-      const bot = rim + flesh * 0.05 * dome + CONE.depth * (1 - smoothstep(CONE.inner, CONE.outer, s));
+      const bot = rim + flesh * PILLOW.bot * dome + cone * (1 - smoothstep(CONE.inner, CONE.outer, s));
       // The rolled rim must not bulge across the narrow end of a sinus.
       const bevel = margin ? min(1, 0.8 * r * L.gap[j] / rim) : 1;
       S.add((SOCKET + x + wavy) * k, L.cos[j] * r * k, L.sin[j] * r * k, margin ? 1 : 0, top * k, bot * k, bevel);

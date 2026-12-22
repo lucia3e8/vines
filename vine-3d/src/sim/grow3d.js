@@ -16,7 +16,8 @@ const WOODY = new Set(['leader', 'lateral']);
 // share: of all blossoms; radius: mature outer radius; lift: how far the stalk
 // tip stands off the vine's surface (big blossoms ride prouder); stalk: its
 // radius; tilt: share of TILT it may lean; delay / open: when it sprouts after the vine passes, and how long it
-// takes to unfold. Armatures may bring tiers of their own; heft thickens petals.
+// takes to unfold. Armatures may bring tiers of their own; heft thickens petals,
+// minThick is a printable floor under them and taper thins the stalk (0: not at all).
 export const TIERS = [
   { name: 'hero', share: 0.18, radius: [0.21, 0.28], lift: [0.09, 0.14], stalk: 0.031, tilt: 0.65, delay: 0.01, open: 0.2 },
   { name: 'mid', share: 0.34, radius: [0.13, 0.19], lift: [0.065, 0.125], stalk: 0.026, tilt: 0.85, delay: 0.02, open: 0.16 },
@@ -153,9 +154,9 @@ export function grow3d(form = 'airtag', seed = 1) {
     do id = Math.floor(rand() * 2147483647); while (seeds.has(id));
     seeds.add(id);
     const birth = arrival(stem, i) + tier.delay + between(0, 0.025);
-    const pedicel = addStem('pedicel', full, stalkRadius, birth, birth + 0.025, { parent: stem.id, bears: id });
+    const pedicel = addStem('pedicel', full, stalkRadius, birth, birth + 0.025, { parent: stem.id, bears: id, ...(tier.taper !== undefined ? { taper: tier.taper } : {}) });
     const bloom = pedicel.finish + between(0, 0.015);
-    organs.push({ seed: id, kind: 'flower', tier: tier.name, ...(tier.heft ? { heft: tier.heft } : {}), ...o, stem: pedicel.id, birth: bloom, finish: bloom + tier.open * between(0.9, 1.1) });
+    organs.push({ seed: id, kind: 'flower', tier: tier.name, ...(tier.heft ? { heft: tier.heft } : {}), ...(tier.minThick ? { minThick: tier.minThick } : {}), ...o, stem: pedicel.id, birth: bloom, finish: bloom + tier.open * between(0.9, 1.1) });
   }
   // A side shoot that ended up carrying nothing is never grown.
   const carrying = new Set(stems.filter((s) => s.kind === 'pedicel').map((s) => s.parent));

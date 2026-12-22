@@ -1,7 +1,8 @@
 // The printed base of the AirTag case: cradle and keychain eyelet as one closed
 // 2-manifold. The distance field of sim/airtag.js is meshed with surface nets
 // (one vertex per cell the surface crosses), then every vertex is pulled onto
-// the exact surface, so clearances hold to a few microns.
+// the exact surface, so clearances hold to a few microns. The shell is not
+// mirrored front to back: the back lip is the wider, snap-in one.
 import { caseDistance, gradient, CRADLE, EYELET, TUBE } from '../sim/airtag.js';
 
 const CELL = 0.045;

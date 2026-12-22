@@ -17,7 +17,7 @@
 //   facing     where blossoms look, if not simply outward,
 //   favor      (p, tier) -> how much a tier likes to sit at p }
 import { TAU, clamp, lerp, smoothstep, normalize, sub, dot, madd, mulberry32 } from './math3d.js';
-import { CRADLE, EYELET, KEEP_CLEAR, TAG, TUBE, boreRadius, caseDistance, caseOutward, onCradle, tagDistance } from './airtag.js';
+import { CRADLE, EYELET, KEEP_CLEAR, TAG, TUBE, boreRadius, caseDistance, caseOutward, corridorDistance, onCradle, tagDistance } from './airtag.js';
 
 const { PI, sin, cos, abs, sign, pow, min, max, hypot } = Math;
 const arc = (n, at, closed = true) => ({ closed, points: Array.from({ length: n }, (_, i) => at(i / (closed ? n : n - 1))) });
@@ -222,21 +222,28 @@ function sprig(rand) {
   };
 }
 
-// Blossoms for a 31.9 mm AirTag, in units of 10 mm. `heft` thickens the small
-// ones a little: at 1:1 their petals would otherwise print paper-thin.
+// Blossoms for a 31.9 mm AirTag, in units of 10 mm, sized for powder-bed 88A
+// TPU. `heft` thickens the small ones a little; `minThick` is the printable
+// floor under every petal tip, whatever the size; `taper: 0` keeps a stalk at
+// its full width right into the receptacle.
+const PRINTABLE = { minThick: 0.095, taper: 0 };
 const AIRTAG_TIERS = [
-  { name: 'hero', share: 0.18, radius: [0.525, 0.65], lift: [0.08, 0.15], stalk: 0.11, tilt: 0.55, delay: 0.01, open: 0.2, heft: 1 },
-  { name: 'mid', share: 0.34, radius: [0.36, 0.49], lift: [0.06, 0.14], stalk: 0.095, tilt: 0.8, delay: 0.02, open: 0.16, heft: 1.1 },
-  { name: 'small', share: 0.3, radius: [0.26, 0.34], lift: [0.05, 0.12], stalk: 0.085, tilt: 1, delay: 0.035, open: 0.13, heft: 1.25 },
-  { name: 'baby', share: 0.18, radius: [0.19, 0.24], lift: [0.04, 0.1], stalk: 0.078, tilt: 1, delay: 0.05, open: 0.1, heft: 1.45 },
-];
+  { name: 'hero', share: 0.14, radius: [0.55, 0.68], lift: [0.08, 0.15], stalk: 0.11, tilt: 0.55, delay: 0.01, open: 0.2, heft: 1 },
+  { name: 'mid', share: 0.3, radius: [0.4, 0.51], lift: [0.06, 0.14], stalk: 0.102, tilt: 0.8, delay: 0.02, open: 0.16, heft: 1.1 },
+  { name: 'small', share: 0.34, radius: [0.31, 0.38], lift: [0.05, 0.12], stalk: 0.1, tilt: 1, delay: 0.035, open: 0.13, heft: 1.25 },
+  { name: 'baby', share: 0.22, radius: [0.25, 0.3], lift: [0.04, 0.1], stalk: 0.1, tilt: 1, delay: 0.05, open: 0.1, heft: 1.45 },
+].map((tier) => ({ ...tier, ...PRINTABLE }));
+// Behind the case the vines keep to the outer flank of the bezel, off the lip
+// that has to stretch: their weave over the rim levels off at this angle.
+const REAR_FLANK = 44;
+const flank = (psi) => (psi < 0 ? -REAR_FLANK * Math.tanh(-psi / REAR_FLANK) : psi);
 
 // AirTag case: four vines root in the cradle at 6-7 o'clock. Two weave up the
 // left flank, crossing between the front and back shoulders; one lighter vine
 // snakes up the right with a short companion behind it. They end in an embrace
 // of the keychain eyelet, always clear of its bore.
 function airtag(rand) {
-  const between = (a, b) => lerp(a, b, rand()), RAD = PI / 180, stem = 0.14;
+  const between = (a, b) => lerp(a, b, rand()), RAD = PI / 180, stem = 0.155;
   // from / to: clock travel in degrees (90 = 12 o'clock, 270 = 6 o'clock);
   // lean + swing * sin: the weave over the rim; hug: directions around the
   // eyelet along which the tip comes to rest.
@@ -247,7 +254,7 @@ function airtag(rand) {
       const psi = lean + (swing * sin(TAU * waves * t + phase) + 4 * sin(TAU * 2.6 * t + wobble)) * calm;
       // Vines ride in the cradle's skin and lift a little where they cross.
       const h = lerp(-0.07, 0.055 + 0.03 * cos(TAU * waves * t * 2 + phase), smoothstep(0, 0.1, t));
-      path.push(onCradle(lerp(from, to, t) * RAD, psi * RAD, h));
+      path.push(onCradle(lerp(from, to, t) * RAD, flank(psi) * RAD, h));
     }
     const rho = EYELET.outer + 0.055;
     for (const a of hug) path.push([rho * cos(a * RAD), EYELET.y + rho * sin(a * RAD), depth]);
@@ -256,10 +263,10 @@ function airtag(rand) {
   const p = between(-0.25, 0.25), q = between(-0.3, 0.3);
   const leaders = [
     { id: 'L0', controls: strand({ from: 258, to: 121, lean: 14, swing: 52, waves: 1.5, phase: p, hug: [206, 188, 168, 150], depth: 0.12 }), start: 0, end: 0.72, weight: 1 },
-    { id: 'L1', controls: strand({ from: 247, to: 119, lean: -4, swing: 56, waves: 1.5, phase: PI + p, hug: [204, 190], depth: -0.16 }), start: 0.02, end: 0.7, weight: 0.97 },
-    { id: 'L2', controls: strand({ from: 268, to: 418, lean: 10, swing: 58, waves: 1.45, phase: 0.4 + q, hug: [-25, -8, 10], depth: 0.1 }), start: 0.05, end: 0.74, weight: 0.91 },
-    { id: 'L3', controls: strand({ from: 262, to: 372, lean: -24, swing: 40, waves: 1.05, phase: PI + q }), start: 0.08, end: 0.62, weight: 0.88 },
-  ].map((L) => ({ ...L, taper: 0.1, rooted: 0.3 }));
+    { id: 'L1', controls: strand({ from: 247, to: 119, lean: -4, swing: 56, waves: 1.5, phase: PI + p, hug: [204, 190], depth: -0.16 }), start: 0.02, end: 0.7, weight: 0.98 },
+    { id: 'L2', controls: strand({ from: 268, to: 418, lean: 10, swing: 58, waves: 1.45, phase: 0.4 + q, hug: [-25, -8, 10], depth: 0.1 }), start: 0.05, end: 0.74, weight: 0.95 },
+    { id: 'L3', controls: strand({ from: 262, to: 372, lean: -24, swing: 40, waves: 1.05, phase: PI + q }), start: 0.08, end: 0.62, weight: 0.94 },
+  ].map((L) => ({ ...L, taper: 0.03, rooted: 0.3 }));
   // Breathing pockets: a few spots on every vine stay bare.
   const pockets = leaders.flatMap(({ controls }, v) => {
     const at = v < 2 ? [0.3 + 0.3 * v, 0.62 + 0.2 * v] : v === 2 ? [0.18, 0.42, 0.66] : [0.4, 0.8];
@@ -271,13 +278,15 @@ function airtag(rand) {
     outwardDir: caseOutward, supportDistance: caseDistance,
     // Off the very edge, blooms open toward the nearer face of the case.
     facing: (p) => { const d = caseOutward(p); return normalize([d[0], d[1], d[2] + 1.1 * Math.tanh(p[2] / 0.16)]); },
-    floorY: null, stemRadius: stem, blossoms: 54, tiers: AIRTAG_TIERS, branching: null,
+    floorY: null, stemRadius: stem, blossoms: 50, tiers: AIRTAG_TIERS, branching: null,
     base: 'cradle',
     extent: { min: [-(TUBE.rim + TUBE.radius), -(TUBE.rim + TUBE.radius), -TUBE.radius], max: [TUBE.rim + TUBE.radius, EYELET.y + EYELET.outer, TUBE.radius] },
     keepOut: {
-      wood: [(p) => tagDistance(p) - 0.4 * CRADLE.gap, (p) => boreRadius(p) - KEEP_CLEAR],
-      // Blossoms also leave the round windows open and stay within a pocketable depth.
-      bloom: [(p) => hypot(p[0], p[1]) - 1.05, (p) => 0.92 - abs(p[2]), (p) => EYELET.y + EYELET.outer - 0.04 - p[1]],
+      // Wood stays off the AirTag, the bore and the way in at the back.
+      wood: [(p) => tagDistance(p) - 0.4 * CRADLE.gap, (p) => boreRadius(p) - KEEP_CLEAR, corridorDistance],
+      // Blossoms also leave the round windows open and stay within a pocketable depth
+      // and a pocketable width: pushed off the back, they would otherwise sprawl.
+      bloom: [(p) => hypot(p[0], p[1]) - 1.05, (p) => 0.92 - abs(p[2]), (p) => EYELET.y + EYELET.outer - 0.04 - p[1], (p) => 2.52 - abs(p[0])],
     },
     // The left crescent carries the statement blooms, the right flank dainty ones;
     // the shoulders are preferred to the edge, where a bloom is seen side-on.

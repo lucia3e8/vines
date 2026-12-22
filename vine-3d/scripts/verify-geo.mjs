@@ -11,14 +11,22 @@ import { buildOrgan } from '../src/geo/organs3d.js';
 import { MeshBuilder, manifoldDefects, meshDiagnostics } from '../src/geo/mesh.js';
 import { buildStem, shaftDiameter, stemRadius, FLUTE_DEPTH } from '../src/geo/stems3d.js';
 import { EXTENTS, coreOf, coresIntersect } from '../src/sim/spacing3d.js';
-import { tagDistance, boreRadius, caseDistance, EYELET, KEEP_CLEAR, UNIT_MM } from '../src/sim/airtag.js';
+import { tagDistance, boreRadius, caseDistance, CRADLE, EYELET, KEEP_CLEAR, TAG, UNIT_MM } from '../src/sim/airtag.js';
 import { airtagCase } from '../src/geo/airtagCase.js';
 import { scaledParts, flatParts, partsExtent, readGLB, toSTL, PRINT_HEIGHT_MM, TRUE_SCALE } from '../src/geo/serialize.js';
 import { blossomContour, blossomLattice, PETALS } from '../src/geo/contours.js';
 
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
 const seed = Number(arg('seed', 7)), STAGES = [0.25, 0.6, 1.0], SEEDS = [...new Set([seed, ...Array.from({ length: 20 }, (_, i) => i + 1)])];
-const MIN_DIAMETER_MM = 1.2, MIN_SIZE_RATIO = 2.8, AIRTAG = { ratio: 2.6, blossoms: [38, 70] }, SHARE_SLACK = 0.08, STEM_KINDS = new Set(['leader', 'lateral', 'pedicel']);
+const MIN_DIAMETER_MM = 1.2, MIN_SIZE_RATIO = 2.8, AIRTAG = { ratio: 2.2, blossoms: [38, 70] }, SHARE_SLACK = 0.08, STEM_KINDS = new Set(['leader', 'lateral', 'pedicel']);
+// 88A SLS / MJF TPU design rules for the AirTag case, in millimeters at 1:1.
+const DFM = {
+  front: 24.8, back: 29.0, window: 0.2,          // lip openings and their tolerance
+  corridor: { z: -0.25, radius: 1.445 },         // studio units: behind this plane nothing stands inside this radius
+  gap: 0.20, bore: 6.8, collar: 3.0,
+  tip: 0.85, body: 1.2,                          // petal thickness at the apex and halfway along the midline
+  vine: 2.4, stalk: 1.7,
+};
 let failures = 0, checks = 0;
 const check = (ok, label) => { checks++; if (!ok) { failures++; console.log(`  FAIL ${label}`); } return ok; };
 
@@ -156,6 +164,43 @@ if (check(existsSync(TAG_FILE), 'public/models/apple-airtag.glb exists (run scri
   const root = Int32Array.from({ length: info.vertices }, (_, i) => i), find = (a) => { while (root[a] !== a) a = root[a] = root[root[a]]; return a; };
   for (let i = 0; i < base.indices.length; i++) root[find(base.indices[i])] = find(base.indices[i - i % 3]);
   check(new Set(root.map(find)).size === 1, 'cradle and eyelet are a single shell');
+
+  // Measured on the mesh: the two lip openings, the pocket and the eyelet.
+  const P = base.positions, mm = UNIT_MM, open = { front: Infinity, back: Infinity }, eye = { bore: Infinity, outer: 0, depth: 0 };
+  let outside = 0;
+  for (let i = 0; i < P.length; i += 3) {
+    const p = [P[i], P[i + 1], P[i + 2]], r = Math.hypot(p[0], p[1]), rho = boreRadius(p), side = p[2] > 0 ? 'front' : 'back';
+    open[side] = Math.min(open[side], r);
+    eye.bore = Math.min(eye.bore, rho);
+    // The free crown of the collar, away from the fillet into the cradle.
+    if (p[1] - EYELET.y > 0.5 * rho) { eye.outer = Math.max(eye.outer, rho); if (rho < EYELET.outer - EYELET.round) eye.depth = Math.max(eye.depth, Math.abs(p[2])); }
+    if (p[2] < DFM.corridor.z && r < DFM.corridor.radius) outside++;
+  }
+  const gap = clearance(base).tag * mm, wall = (eye.outer - eye.bore) * mm;
+  check(Math.abs(2 * open.front * mm - DFM.front) <= DFM.window, `front window is ${DFM.front} mm across (${(2 * open.front * mm).toFixed(2)} mm)`);
+  check(Math.abs(2 * open.back * mm - DFM.back) <= DFM.window, `back pop-in window is ${DFM.back} mm across (${(2 * open.back * mm).toFixed(2)} mm)`);
+  check(outside === 0, `cradle leaves the rear insertion corridor free (${outside} vertices inside)`);
+  check(gap >= DFM.gap && gap <= 0.3, `AirTag pocket clears the AirTag by ${DFM.gap}-0.30 mm (${gap.toFixed(3)} mm)`);
+  check(2 * eye.bore * mm >= DFM.bore, `keychain bore is ${DFM.bore} mm clear (${(2 * eye.bore * mm).toFixed(2)} mm)`);
+  check(wall >= DFM.collar, `eyelet collar wall at least ${DFM.collar} mm (${wall.toFixed(2)} mm)`);
+  check(Math.abs(2 * eye.depth - 2 * EYELET.half) < 0.01, `eyelet collar is ${(20 * EYELET.half).toFixed(1)} mm deep (${(2 * eye.depth * mm).toFixed(2)} mm)`);
+  const stretch = 100 * (TAG.radius / CRADLE.lipBack - 1), undercut = (TAG.radius - open.back) * mm;
+  check(stretch > 5 && stretch < 15 && undercut > 1.2, `back lip snaps over the AirTag (${stretch.toFixed(1)}% stretch, ${undercut.toFixed(2)} mm undercut)`);
+  check(TAG.radius - open.front > TAG.radius - open.back + 0.15, 'front lip holds deeper than the back lip');
+  console.log(`cradle: front window ${(2 * open.front * mm).toFixed(2)} mm, back window ${(2 * open.back * mm).toFixed(2)} mm (${stretch.toFixed(1)}% stretch, ${undercut.toFixed(2)} mm undercut), pocket gap ${gap.toFixed(3)} mm, bore ${(2 * eye.bore * mm).toFixed(2)} mm, collar wall ${wall.toFixed(2)} mm x ${(2 * eye.depth * mm).toFixed(2)} mm deep`);
+}
+
+// Petal thickness of a mature blossom, skin to skin: at the five apexes and
+// halfway along the five midlines. [thinnest tip, thinnest body], studio units.
+const petalScratch = new MeshBuilder();
+function petalThickness(o) {
+  const L = blossomLattice(o.tier), m = buildOrgan(o, 1, petalScratch), n = 1 + L.R * L.K;
+  let body = 0;
+  for (let k = 1; k < L.R; k++) if (Math.abs(L.rho[k] - 0.8) < Math.abs(L.rho[body] - 0.8)) body = k;
+  const across = (row, j) => { const a = 3 * (1 + row * L.K + j), b = a + 3 * n; return Math.hypot(m.pos[a] - m.pos[b], m.pos[a + 1] - m.pos[b + 1], m.pos[a + 2] - m.pos[b + 2]); };
+  const out = [Infinity, Infinity];
+  L.rim.forEach((v, j) => { if (v.off === 0) { out[0] = Math.min(out[0], across(L.R - 1, j)); out[1] = Math.min(out[1], across(body, j)); } });
+  return out;
 }
 
 // Least distance to the AirTag and to the bore axis over vertices and facet centers.
@@ -179,6 +224,7 @@ function anchoredLength(s) {
 const keyMaterial = new MeshStandardMaterial();
 for (const form of formNames) {
   const cased = form === 'airtag', room = { tag: Infinity, bore: Infinity, open: Infinity };
+  const dfm = { tip: Infinity, body: Infinity, vine: Infinity, stalk: Infinity, least: Infinity, greatest: 0, tipAt: '' };
   let crown = Infinity, ratio = Infinity, fewest = Infinity, most = 0;
   for (const s of SEEDS) {
     const tag = `${form} seed ${s}`, plan = grow3d(form, s), O = plan.organs, byId = new Map(plan.stems.map((q) => [q.id, q]));
@@ -236,7 +282,7 @@ for (const form of formNames) {
         rig.update(g);
         for (const part of rig.snapshot()) {
           const c = clearance(part), grown = part.name !== 'Cradle';
-          check(c.tag >= 0, `${tag} @${g}: ${part.name} stay out of the AirTag (${(c.tag * UNIT_MM).toFixed(3)} mm)`);
+          check(c.tag * UNIT_MM >= DFM.gap, `${tag} @${g}: ${part.name} clear the AirTag by ${DFM.gap} mm (${(c.tag * UNIT_MM).toFixed(3)} mm)`);
           check(c.bore >= (grown ? KEEP_CLEAR : EYELET.bore) - 1e-4, `${tag} @${g}: ${part.name} leave the keychain bore free (${(c.bore * UNIT_MM).toFixed(3)} mm from its axis)`);
           room.tag = Math.min(room.tag, c.tag);
           if (!grown) continue;
@@ -244,8 +290,37 @@ for (const form of formNames) {
           for (let i = 0; i < part.positions.length; i += 3) room.open = Math.min(room.open, Math.hypot(part.positions[i], part.positions[i + 1]));
         }
       }
+      // The mature print, part by part (the rig was left at growth 1).
+      let blocking = 0;
+      for (const part of rig.snapshot()) {
+        const P = part.positions;
+        for (let i = 0; i < P.length; i += 3) if (P[i + 2] < DFM.corridor.z && Math.hypot(P[i], P[i + 1]) < DFM.corridor.radius) blocking++;
+        check(manifoldDefects(part.indices) === 0 && volume(P, part.indices, part.indices.length) > 0, `${tag}: ${part.name} are watertight and face outward`);
+      }
+      check(blocking === 0, `${tag}: rear insertion corridor is free (${blocking} vertices inside)`);
       rig.dispose();
       check(room.open >= 1.05, `${tag}: the round windows stay clear (${room.open.toFixed(3)})`);
+      let thin = 0, flat = 0, loose = 0, out = 0;
+      for (const o of O) {
+        const [tip, body] = petalThickness(o).map((v) => v * UNIT_MM), R = o.radius, m = petalScratch;
+        if (tip < DFM.tip) thin++;
+        if (body < DFM.body) flat++;
+        if (tip < dfm.tip) { dfm.tip = tip; dfm.tipAt = `seed ${s}, ${o.tier} of ${(2 * R * UNIT_MM).toFixed(1)} mm`; }
+        dfm.body = Math.min(dfm.body, body);
+        if (winding(m.pos, m.idx, m.ni, [0, 0, 0]) < 0.5) loose++;
+        for (let i = 0; i < m.nv; i++) {
+          const x = m.pos[3 * i], side = Math.hypot(m.pos[3 * i + 1], m.pos[3 * i + 2]);
+          if (x < EXTENTS.back * R || x > EXTENTS.front * R || side > EXTENTS.side * R) { out++; break; }
+        }
+        dfm.least = Math.min(dfm.least, 2 * R * UNIT_MM); dfm.greatest = Math.max(dfm.greatest, 2 * R * UNIT_MM);
+      }
+      check(thin === 0, `${tag}: every petal tip at least ${DFM.tip} mm thick (${thin} of ${O.length} blossoms thinner)`);
+      check(flat === 0, `${tag}: every petal body at least ${DFM.body} mm thick (${flat} of ${O.length} blossoms thinner)`);
+      check(loose === 0 && out === 0, `${tag}: blossoms keep their extents and hold their stalks (${out} outside, ${loose} loose)`);
+      const vine = Math.min(...plan.stems.filter((q) => q.kind !== 'pedicel').map(shaftDiameter)) * UNIT_MM, stalk = Math.min(...plan.stems.filter((q) => q.kind === 'pedicel').map(shaftDiameter)) * UNIT_MM;
+      dfm.vine = Math.min(dfm.vine, vine); dfm.stalk = Math.min(dfm.stalk, stalk);
+      check(vine >= DFM.vine, `${tag}: vines at least ${DFM.vine} mm thick (${vine.toFixed(2)} mm)`);
+      check(stalk >= DFM.stalk, `${tag}: stalks at least ${DFM.stalk} mm thick (${stalk.toFixed(2)} mm)`);
     }
     if (form === 'arch') {
       const leg = (id) => plan.stems.find((q) => q.axis === id), fused = fusedLength(leg('L0'), leg('L2'));
@@ -254,6 +329,7 @@ for (const form of formNames) {
     }
   }
   console.log(`${form}: ${SEEDS.length} seeds, ${fewest}-${most} blossoms, size ratio >= ${ratio.toFixed(2)}${form === 'arch' ? `, crown fused over >= ${crown.toFixed(2)} units` : ''}${cased ? `; nearest to AirTag ${(room.tag * UNIT_MM).toFixed(2)} mm, to bore axis ${(room.bore * UNIT_MM).toFixed(2)} mm, clear window ${(2 * room.open * UNIT_MM).toFixed(1)} mm across` : ''}`);
+  if (cased) console.log(`airtag 88A TPU rules over ${SEEDS.length} seeds: blossoms ${dfm.least.toFixed(1)}-${dfm.greatest.toFixed(1)} mm across, thinnest petal tip ${dfm.tip.toFixed(2)} mm (${dfm.tipAt}), thinnest petal body ${dfm.body.toFixed(2)} mm, thinnest vine ${dfm.vine.toFixed(2)} mm, thinnest stalk ${dfm.stalk.toFixed(2)} mm`);
 }
 
 // ---- Every form in depth (mesh level) ----------------------------------------------

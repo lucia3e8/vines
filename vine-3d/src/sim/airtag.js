@@ -21,21 +21,29 @@ export function tagDistance(p) {
 }
 
 // Cradle: a shell of constant thickness, `gap` clear of the AirTag, whose round
-// lips reach in over both shoulders to `lip`.
-export const CRADLE = { gap: 0.025, wall: 0.15, lip: 1.24 };
+// lips reach in over both shoulders. The front lip (+Z) closes to `lipFront`
+// and holds the AirTag for good; the back lip (-Z) stops at `lipBack`, a wider
+// mouth that flexible 88A TPU stretches ~10% to let the AirTag snap in.
+export const CRADLE = { gap: 0.025, wall: 0.16, lipFront: 1.24, lipBack: 1.45 };
 export const TUBE = { rim: RIM, radius: TAG.waist + CRADLE.gap + CRADLE.wall };    // the cradle's outer surface is this tube
 const MID = TAG.waist + CRADLE.gap + CRADLE.wall / 2;
-const LIP_ANGLE = acos((CRADLE.lip + CRADLE.wall / 2 - RIM) / MID);
+const lipAngle = (lip) => acos((lip + CRADLE.wall / 2 - RIM) / MID);
+const LIP_FRONT_ANGLE = lipAngle(CRADLE.lipFront), LIP_BACK_ANGLE = lipAngle(CRADLE.lipBack);
+// Nothing may stand in the AirTag's way in: behind the case, inside `radius`.
+export const CORRIDOR = { radius: 1.46, z: -0.22 };
+export const corridorDistance = (p) => max(hypot(p[0], p[1]) - CORRIDOR.radius, p[2] - CORRIDOR.z);
 
 // Eyelet: a thick ring around the keychain bore, every edge rounded.
-export const EYELET = { y: 2.24, bore: 0.34, outer: 0.62, half: 0.32, round: 0.1 };
+export const EYELET = { y: 2.26, bore: 0.34, outer: 0.66, half: 0.35, round: 0.11 };
 const HOLE = EYELET.bore + 0.0015;                                // so the flat facets, too, stay outside the clear bore
-export const KEEP_CLEAR = 0.5;                                     // nothing grows within this radius of the bore axis, at any depth
+export const KEEP_CLEAR = 0.54;                                    // nothing grows within this radius of the bore axis, at any depth
 export const boreRadius = (p) => hypot(p[0], p[1] - EYELET.y);
 
 function shellDistance(p) {
-  const u = hypot(p[0], p[1]) - RIM, z = abs(p[2]), a = atan2(z, u);
-  const d = a <= LIP_ANGLE ? abs(hypot(u, z) - MID) : hypot(u - MID * cos(LIP_ANGLE), z - MID * sin(LIP_ANGLE));
+  // Each side has its own lip; both are the same tube around the equator, so
+  // they join there without a seam.
+  const u = hypot(p[0], p[1]) - RIM, z = abs(p[2]), a = atan2(z, u), lip = p[2] >= 0 ? LIP_FRONT_ANGLE : LIP_BACK_ANGLE;
+  const d = a <= lip ? abs(hypot(u, z) - MID) : hypot(u - MID * cos(lip), z - MID * sin(lip));
   return d - CRADLE.wall / 2;
 }
 function eyeletDistance(p) {
@@ -45,9 +53,11 @@ function eyeletDistance(p) {
 }
 
 // Signed distance to the printed case base: cradle and eyelet joined by a
-// fillet that is generous on the flanks but leaves the bore and the pocket true.
+// fillet that is generous on the flanks but leaves the bore, the pocket and
+// both lips true: it fades out over the shoulders, short of the lip edges.
 export function caseDistance(p) {
-  const a = shellDistance(p), b = eyeletDistance(p), rho = boreRadius(p), k = lerp(0.1, 0.34, smoothstep(0.42, 0.75, rho));
+  const a = shellDistance(p), b = eyeletDistance(p), rho = boreRadius(p), over = smoothstep(0.24, 0.44, hypot(p[0], p[1]) - RIM);
+  const k = lerp(0.02, lerp(0.1, 0.38, smoothstep(0.44, 0.8, rho)), over);
   const h = max(0, k - abs(a - b)) / k;
   return max(min(a, b) - h * h * k / 4, CRADLE.gap - 0.0005 - tagDistance(p), HOLE - rho);
 }

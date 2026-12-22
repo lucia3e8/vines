@@ -11,6 +11,7 @@ const WOODY = new Set(['leader', 'lateral']);
 const FLUTED = new Set(['leader']);
 const SEGMENTS = { leader: 12, lateral: 10, pedicel: 8 };
 export const FLUTE_DEPTH = 0.045;
+const STALK_TAPER = 0.14;         // how much a stalk thins toward its blossom
 const ROOT_FLARE = 0.45;          // a grounded base spreads to 1.45x
 
 export function stemProgress(stem, growth) {
@@ -27,7 +28,7 @@ function hardening(stem, d, growth, woody) {
 // Radius of the stem at arc distance d (ignoring the tip cap) at `growth`.
 export function stemRadius(stem, d, growth) {
   const woody = WOODY.has(stem.kind), s = d / stem.len, h = hardening(stem, d, growth, woody);
-  const taper = woody ? 1 - (stem.taper ?? TAPER) * Math.pow(s, 1.3) : 1 - 0.14 * s;
+  const taper = woody ? 1 - (stem.taper ?? TAPER) * Math.pow(s, 1.3) : 1 - (stem.taper ?? STALK_TAPER) * s;
   const flare = stem.grounded ? 1 + ROOT_FLARE * Math.exp(-((d / 0.11) ** 2)) : 1;
   // Vines rooted in a solid swell out of it from a blunt nose.
   const nose = stem.rooted && d < stem.rooted ? 0.25 + 0.75 * Math.sqrt(1 - (1 - d / stem.rooted) ** 2) : 1;

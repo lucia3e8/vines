@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Headless export of one growth stage:
 //   node scripts/export.mjs --form airtag --growth 0.8 --seed 3 --out case.stl
+// Ready-to-upload AirTag case for 88A SLS / MJF TPU (exports/ is not tracked):
+//   node scripts/export.mjs --seed 7 --out exports/airtag-case-88a-tpu-seed7.stl
 // The extension of --out picks the format: .glb | .stl | .obj
 // STL is always physical: --height-mm tall (default 120), Z-up and standing on
 // z = 0 as slicers expect, or on y = 0 with --up y. GLB and OBJ keep
@@ -8,8 +10,8 @@
 // The airtag form has a real size: without --height-mm every format is written
 // at true 1:1 millimeters, lying face up on z = 0. With it, the case is scaled
 // to that length (eyelet to base) and still lies flat.
-import { writeFileSync, readFileSync, statSync } from 'node:fs';
-import { extname, resolve } from 'node:path';
+import { writeFileSync, readFileSync, statSync, mkdirSync } from 'node:fs';
+import { dirname, extname, resolve } from 'node:path';
 import { MeshStandardMaterial } from 'three';
 import { grow3d } from '../src/sim/grow3d.js';
 import { formNames } from '../src/sim/armatures.js';
@@ -47,6 +49,7 @@ const grown = rig.snapshot(), stats = rig.getStats(), title = `Underleaf 3D blos
 if (!grown.length) fail(`Nothing has grown yet at growth ${growth}`);
 const parts = real ? flatParts(grown, height === null ? real : height / partsExtent(grown).size[1]) : height === null ? grown : scaledParts(grown, ext === '.glb' ? height / 1000 : height, up);
 const data = ext === '.obj' ? toOBJ(parts, title, real ? 'millimeters, lying face up on z = 0' : 'Y-up') : ext === '.stl' ? toSTL(parts, `${title} ${height === null ? '1:1' : height} mm`) : toGLB(parts, { name: rig.group.name, color: [...rig.group.children[0].material.color.toArray(), 1], roughness: 0.7 });
+mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, data);
 
 // Read the file back and validate its structure.

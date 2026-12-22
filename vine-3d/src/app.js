@@ -19,8 +19,8 @@ const method = [
   ['Four sizes', 'The largest blossoms are placed first and stand proudest on short stout stalks. Medium, small and baby blossoms then go wherever the blanket is still most open, sitting closer to the vine.'],
   ['Shingling', 'Each blossom reserves only a thin core disk about half its width. Cores never touch, so the dimples stay distinct, while the outer petals are free to overlap. Places are settled before anything grows, so nothing pops in or out.'],
   ['Unfolding', 'A blossom starts as a closed five-lobed bud with its petals folded steeply over the center, then swells and opens into its wide face. It appears only once its stalk has arrived.'],
-  ['Print and export', 'The buttons save exactly the growth stage on the plate. STL is scaled to 120 mm tall in millimeters with Z up, ready for Bambu Studio, PrusaSlicer or Cura. The wrap, column and arch stand flat on the bed. The sprig has no foot, so print it with supports. The AirTag case is different: every format is saved at true size in millimeters, lying face up, without the AirTag and key ring shown on the plate. Print it with supports. For the other forms GLB stays Y-up and keeps the single material, and OBJ opens almost anywhere.'],
-  ['AirTag fit', 'The pocket follows the 31.9 × 8 mm AirTag with 0.25 mm to spare, and the eyelet has a 6.8 mm hole that nothing grows across. The shell is one closed piece with lips on both sides, so a rigid print will not open to let the AirTag in. Treat it as a form study until a split or snap is added.'],
+  ['Print and export', 'The buttons save exactly the growth stage on the plate. STL is scaled to 120 mm tall in millimeters with Z up, ready for Bambu Studio, PrusaSlicer or Cura. The wrap, column and arch stand flat on the bed. The sprig has no foot, so print it with supports. The AirTag case is different: every format is saved at true size in millimeters, lying face up, without the AirTag and key ring shown on the plate. It is meant for powder-bed flexible TPU, which needs no supports. For the other forms GLB stays Y-up and keeps the single material, and OBJ opens almost anywhere.'],
+  ['AirTag fit', 'Made for powder-bed 88A TPU (SLS or MJF). The pocket follows the 31.9 × 8 mm AirTag with 0.25 mm to spare. The front lip closes to a Ø 24.8 mm window and holds the AirTag for good; the back lip stops at Ø 29.0 mm, so the AirTag snaps in from behind under your thumbs with about 10% stretch, and nothing grows across that opening. No petal tip is thinner than 0.9 mm, vines are at least 2.5 mm and stalks 1.8 mm thick, and the reinforced eyelet keeps a 3.2 mm wall around its clear 6.8 mm hole. A rigid print will not flex enough to let the AirTag in.'],
 ];
 
 const DEFAULTS = { form: 'airtag', mood: 'blush', growth: 100, seed: 7, airtag: true, support: false, turntable: false, speed: 1 };
@@ -83,7 +83,7 @@ function updatePrintNote() {
     const size = studio?.getSize(), real = TRUE_SCALE[state.form];
     if (!size) { $('printNote').textContent = ''; return; }
     const mm = real ?? PRINT_HEIGHT_MM / size[1];
-    $('printNote').textContent = `${size.map((v) => Math.round(v * mm)).join(' × ')} mm · ${real ? '1:1 mm' : 'Z-up'} watertight STL`;
+    $('printNote').textContent = `${size.map((v) => Math.round(v * mm)).join(' × ')} mm · ${real ? '1:1 mm · 88A SLS TPU' : 'Z-up watertight STL'}`;
   }, 150);
 }
 
